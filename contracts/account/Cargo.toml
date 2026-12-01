@@ -18,7 +18,7 @@ ed25519-dalek = "3.0.0"
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
 ed25519-dalek = { version = "3.0.0", features = ["rand_core"] }
-rand = "0.9.5"
+rand = "0.10.3"
 proptest = "1.5"
 
 [features]
