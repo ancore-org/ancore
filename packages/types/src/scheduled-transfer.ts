@@ -40,7 +40,10 @@ export const createScheduledTransferSchema = z
   .object({
     accountAddress: stellarAddressSchema,
     to: stellarAddressSchema,
-    amount: z.string().min(1),
+    amount: z
+      .string()
+      .regex(/^\d+(\.\d+)?$/, 'Amount must be a positive decimal number')
+      .refine((amount) => /[1-9]/.test(amount), 'Amount must be greater than zero'),
     asset: z.string().min(1).default('XLM'),
     frequency: scheduleFrequencySchema,
     startAt: isoDateTimeSchema,
