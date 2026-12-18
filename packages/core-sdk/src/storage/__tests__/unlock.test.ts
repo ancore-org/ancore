@@ -11,6 +11,7 @@ if (!globalThis.atob) {
   globalThis.atob = (str: string) => Buffer.from(str, 'base64').toString('binary');
 }
 
+import { InvalidPasswordError } from '../../errors';
 import { SecureStorageManager } from '../secure-storage-manager';
 import { StorageAdapter } from '../types';
 
@@ -1402,6 +1403,133 @@ describe('SecureStorageManager - Backward Compatibility (Task 7.1)', () => {
 
       // Verify structure is the same
       expect(Object.keys(newPayload).sort()).toEqual(Object.keys(oldPayload1).sort());
+    });
+  });
+});
+
+describe('SecureStorageManager - password argument validation (#1803)', () => {
+  const PASSWORD = 'correct horse battery staple';
+  // Non-string values reach unlock() from untyped JS callers and message
+  // payloads; the cast reflects that, not a supported call shape.
+  const INVALID_PASSWORDS: Array<[string, unknown]> = [
+    ['an empty string', ''],
+    ['undefined', undefined],
+    ['null', null],
+    ['a number', 1234],
+    ['an object', { password: PASSWORD }],
+  ];
+
+  let storage: MockStorageAdapter;
+  let manager: SecureStorageManager;
+
+  beforeEach(() => {
+    storage = new MockStorageAdapter();
+    manager = new SecureStorageManager(storage);
+  });
+
+  describe('unlock', () => {
+    it.each(INVALID_PASSWORDS)(
+      'rejects %s on first run without creating a vault',
+      async (_label, password) => {
+        await expect(manager.unlock(password as string)).rejects.toBeInstanceOf(
+          InvalidPasswordError
+        );
+
+        expect(await manager.hasVault()).toBe(false);
+        expect(manager.isUnlocked).toBe(false);
+        expect(storage.inspectStore().size).toBe(0);
+      }
+    );
+
+    it('throws a typed error with the INVALID_PASSWORD code', async () => {
+      await expect(manager.unlock('')).rejects.toMatchObject({
+        name: 'InvalidPasswordError',
+        code: 'INVALID_PASSWORD',
+        message: 'Password must be a non-empty string',
+      });
+    });
+
+    it('rejects an empty password against an existing vault', async () => {
+      await manager.unlock(PASSWORD);
+      manager.lock();
+
+      await expect(manager.unlock('')).rejects.toBeInstanceOf(InvalidPasswordError);
+      expect(manager.isUnlocked).toBe(false);
+    });
+
+    it('rejects an empty password even when the manager is already unlocked', async () => {
+      await manager.unlock(PASSWORD);
+
+      await expect(manager.unlock('')).rejects.toBeInstanceOf(InvalidPasswordError);
+      // The existing session is left as it was.
+      expect(manager.isUnlocked).toBe(true);
+    });
+
+    it('still creates and reopens a vault with a non-empty password', async () => {
+      await expect(manager.unlock(PASSWORD)).resolves.toBe(true);
+      expect(await manager.hasVault()).toBe(true);
+
+      manager.lock();
+      await expect(manager.unlock(PASSWORD)).resolves.toBe(true);
+      expect(manager.isUnlocked).toBe(true);
+    });
+
+    it('accepts a whitespace-only password, which the encryption modules also accept', async () => {
+      await expect(manager.unlock(' ')).resolves.toBe(true);
+      expect(await manager.hasVault()).toBe(true);
+    });
+
+    it('still returns false (not throws) for a wrong non-empty password', async () => {
+      await manager.unlock(PASSWORD);
+      manager.lock();
+
+      await expect(manager.unlock('wrong password')).resolves.toBe(false);
+    });
+  });
+
+  describe('changePassword', () => {
+    beforeEach(async () => {
+      await manager.unlock(PASSWORD);
+      await manager.saveAccount({ privateKey: 'SECRET' });
+    });
+
+    it.each(INVALID_PASSWORDS)('rejects %s as the new password', async (_label, password) => {
+      const saltBefore = await storage.get('master_salt');
+
+      await expect(manager.changePassword(PASSWORD, password as string)).rejects.toBeInstanceOf(
+        InvalidPasswordError
+      );
+
+      // Vault not re-keyed, session not locked, data still readable.
+      expect(await storage.get('master_salt')).toBe(saltBefore);
+      expect(manager.isUnlocked).toBe(true);
+      expect(await manager.getAccount()).toEqual({ privateKey: 'SECRET' });
+    });
+
+    it.each(INVALID_PASSWORDS)('rejects %s as the current password', async (_label, password) => {
+      await expect(
+        manager.changePassword(password as string, 'new password')
+      ).rejects.toBeInstanceOf(InvalidPasswordError);
+
+      expect(manager.isUnlocked).toBe(true);
+    });
+
+    it('names the offending argument in the message', async () => {
+      await expect(manager.changePassword('', 'new password')).rejects.toThrow(
+        'Current password must be a non-empty string'
+      );
+      await expect(manager.changePassword(PASSWORD, '')).rejects.toThrow(
+        'New password must be a non-empty string'
+      );
+    });
+
+    it('still changes the password when both are non-empty', async () => {
+      await expect(manager.changePassword(PASSWORD, 'new password')).resolves.toBe(true);
+
+      manager.lock();
+      await expect(manager.unlock(PASSWORD)).resolves.toBe(false);
+      await expect(manager.unlock('new password')).resolves.toBe(true);
+      expect(await manager.getAccount()).toEqual({ privateKey: 'SECRET' });
     });
   });
 });
