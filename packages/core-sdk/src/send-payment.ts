@@ -1,4 +1,4 @@
-import { Account, Asset, Operation } from '@stellar/stellar-sdk';
+import { Account, Asset, Operation, StrKey } from '@stellar/stellar-sdk';
 import type { Transaction } from '@stellar/stellar-sdk';
 import type { TransactionResult } from '@ancore/types';
 import { StellarClient } from '@ancore/stellar';
@@ -75,7 +75,7 @@ export async function sendPayment(
   params: SendPaymentParams,
   deps: SendPaymentDeps
 ): Promise<TransactionResult> {
-  validateSendPaymentParams(params);
+  const amount = validateSendPaymentParams(params);
 
   const asset = resolveAsset(params.asset);
 
@@ -83,7 +83,7 @@ export async function sendPayment(
   const paymentOp = Operation.payment({
     destination: params.to,
     asset,
-    amount: params.amount,
+    amount,
   });
 
   // 2. Build + simulate + assemble the transaction
@@ -145,16 +145,17 @@ export async function sendPayment(
 // Helpers
 // ---------------------------------------------------------------------------
 
-function validateSendPaymentParams(params: SendPaymentParams): void {
+function validateSendPaymentParams(params: SendPaymentParams): string {
   if (!params || typeof params !== 'object') {
     throw new BuilderValidationError('sendPayment requires a params object.');
   }
-  if (typeof params.to !== 'string' || params.to.trim().length === 0) {
-    throw new BuilderValidationError('sendPayment: "to" must be a non-empty Stellar address.');
+  if (typeof params.to !== 'string' || !StrKey.isValidEd25519PublicKey(params.to)) {
+    throw new BuilderValidationError('sendPayment: "to" must be a valid Stellar public key.');
   }
+  let amount: string;
   try {
     // Normalize and validate the amount string
-    params.amount = normalizeAmount(params.amount);
+    amount = normalizeAmount(params.amount);
   } catch (error) {
     if (error instanceof InvalidAmountError) {
       throw new BuilderValidationError(`sendPayment: ${error.message}`);
@@ -166,11 +167,18 @@ function validateSendPaymentParams(params: SendPaymentParams): void {
       'sendPayment: "signer" must implement the PaymentSigner interface.'
     );
   }
+  return amount;
 }
 
 function resolveAsset(asset: SendPaymentParams['asset']): Asset {
   if (!asset || asset === 'native') {
     return Asset.native();
   }
-  return new Asset(asset.code, asset.issuer);
+  try {
+    return new Asset(asset.code, asset.issuer);
+  } catch (error) {
+    throw new BuilderValidationError(
+      `sendPayment: invalid asset: ${error instanceof Error ? error.message : 'unknown error'}`
+    );
+  }
 }
