@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 
 import { MnemonicDisplayScreen } from '../MnemonicDisplayScreen';
 
@@ -62,5 +62,45 @@ describe('MnemonicDisplayScreen', () => {
     fireEvent.click(screen.getByRole('button', { name: /copy to clipboard/i }));
 
     expect(copySecure).toHaveBeenCalledWith(TEST_MNEMONIC);
+    expect(await screen.findByText('✓ Copied!')).toBeInTheDocument();
+  });
+
+  it('shows the success message only after copySecure resolves', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { copySecure } = require('../../../services/secure-clipboard');
+    let resolveCopy!: () => void;
+    copySecure.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveCopy = resolve;
+        })
+    );
+
+    render(<MnemonicDisplayScreen mnemonic={TEST_MNEMONIC} />);
+    fireEvent.click(screen.getByRole('button', { name: /copy to clipboard/i }));
+
+    expect(screen.queryByText('✓ Copied!')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveCopy();
+    });
+
+    expect(await screen.findByText('✓ Copied!')).toBeInTheDocument();
+  });
+
+  it('shows an error and does not mark as copied when copying fails', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { copySecure } = require('../../../services/secure-clipboard');
+    copySecure.mockRejectedValueOnce(new Error('clipboard unavailable'));
+
+    render(<MnemonicDisplayScreen mnemonic={TEST_MNEMONIC} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /copy to clipboard/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Unable to copy recovery phrase. Please try again.'
+    );
+    expect(screen.queryByText('✓ Copied!')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /copy to clipboard/i })).toBeInTheDocument();
   });
 });
