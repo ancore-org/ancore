@@ -1,0 +1,154 @@
+/**
+ * @jest-environment node
+ *
+ * getSigningKeypair against a real SecureStorageManager over in-memory
+ * storage (#1841). mobile-sign-service.test.ts mocks this module away, so
+ * these are the only tests that exercise the vault lookup itself.
+ */
+
+import { webcrypto } from 'crypto';
+import { Keypair } from '@stellar/stellar-sdk';
+
+import { persistOnboardedWallet } from '../../onboarding/persist-wallet';
+import { MemorySecureStoreAdapter } from '../../storage';
+import { getSigningKeypair } from '../signing-key';
+import { getSharedStorageManager, resetSharedStorageManagerForTests } from '../storage-manager';
+
+jest.mock(
+  'react-native',
+  () => ({
+    AppState: {
+      currentState: 'active',
+      addEventListener: jest.fn(() => ({ remove: jest.fn() })),
+    },
+  }),
+  { virtual: true }
+);
+
+Object.defineProperty(globalThis, 'crypto', {
+  value: webcrypto,
+  configurable: true,
+  writable: true,
+});
+
+globalThis.btoa = (value: string) => Buffer.from(value, 'binary').toString('base64');
+globalThis.atob = (value: string) => Buffer.from(value, 'base64').toString('binary');
+
+const PASSWORD = 'correct horse battery staple';
+
+// SEP-0005 test vector 1, account m/44'/148'/0'.
+const KNOWN_MNEMONIC = 'illness spike retreat truth genius clock brain pass fit cave bargain toe';
+const KNOWN_PUBLIC_KEY = 'GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6';
+
+/** Fresh shared vault over `adapter`, unlocked, optionally holding `privateKey`. */
+async function seedVault(adapter: MemorySecureStoreAdapter, privateKey?: string) {
+  resetSharedStorageManagerForTests(adapter);
+  const manager = getSharedStorageManager();
+  await manager.unlock(PASSWORD);
+  if (privateKey !== undefined) {
+    await manager.saveAccount({ privateKey });
+  }
+  return manager;
+}
+
+describe('getSigningKeypair (#1841)', () => {
+  let adapter: MemorySecureStoreAdapter;
+
+  beforeEach(() => {
+    adapter = new MemorySecureStoreAdapter();
+  });
+
+  afterEach(() => {
+    resetSharedStorageManagerForTests();
+  });
+
+  describe('locked vault', () => {
+    it('throws when the vault has never been unlocked', async () => {
+      resetSharedStorageManagerForTests(adapter);
+
+      await expect(getSigningKeypair()).rejects.toThrow('Wallet is locked');
+    });
+
+    it('throws after the vault is locked again, even though a key is stored', async () => {
+      const manager = await seedVault(adapter, KNOWN_MNEMONIC);
+      manager.lock();
+
+      await expect(getSigningKeypair()).rejects.toThrow('Wallet is locked');
+    });
+  });
+
+  describe('missing record', () => {
+    it('throws when the unlocked vault holds no account', async () => {
+      await seedVault(adapter);
+
+      await expect(getSigningKeypair()).rejects.toThrow('No account found in vault');
+    });
+
+    it('throws when the account record has no key material', async () => {
+      await seedVault(adapter, '');
+
+      await expect(getSigningKeypair()).rejects.toThrow('No account found in vault');
+    });
+  });
+
+  describe('successful derivation', () => {
+    it('derives the SEP-0005 public key from a stored mnemonic', async () => {
+      await seedVault(adapter, KNOWN_MNEMONIC);
+
+      const keypair = await getSigningKeypair();
+
+      expect(keypair.publicKey()).toBe(KNOWN_PUBLIC_KEY);
+    });
+
+    it('tolerates surrounding whitespace around the stored mnemonic', async () => {
+      await seedVault(adapter, `  ${KNOWN_MNEMONIC}\n`);
+
+      const keypair = await getSigningKeypair();
+
+      expect(keypair.publicKey()).toBe(KNOWN_PUBLIC_KEY);
+    });
+
+    it('returns the stored keypair when the vault holds a raw secret key', async () => {
+      const stored = Keypair.random();
+      await seedVault(adapter, stored.secret());
+
+      const keypair = await getSigningKeypair();
+
+      expect(keypair.publicKey()).toBe(stored.publicKey());
+    });
+
+    it('throws on key material that is neither a mnemonic nor a secret key', async () => {
+      await seedVault(adapter, 'not a mnemonic at all');
+
+      await expect(getSigningKeypair()).rejects.toThrow('Invalid key material in vault');
+    });
+  });
+
+  describe('onboarding round trip', () => {
+    it('onboarding stores the known account in the vault', async () => {
+      resetSharedStorageManagerForTests(adapter);
+
+      await persistOnboardedWallet({ mnemonic: KNOWN_MNEMONIC, password: PASSWORD });
+
+      const records =
+        await getSharedStorageManager().getItem<Record<string, { metadata: { address: string } }>>(
+          'vault_accounts'
+        );
+      expect(records?.primary.metadata.address).toBe(KNOWN_PUBLIC_KEY);
+    });
+
+    // Known bug — signing-key storage mismatch. Onboarding writes a
+    // password-encrypted mnemonic under `vault_accounts`, but getSigningKeypair
+    // reads a plaintext key from `account`, so a freshly onboarded wallet
+    // cannot sign. `it.failing` passes while the bug exists; once the storage
+    // paths agree, it starts failing: change it to `it` at that point.
+    it.failing('signs with the onboarded account after onboarding', async () => {
+      resetSharedStorageManagerForTests(adapter);
+      await persistOnboardedWallet({ mnemonic: KNOWN_MNEMONIC, password: PASSWORD });
+
+      const keypair = await getSigningKeypair();
+
+      expect(keypair.publicKey()).toBe(KNOWN_PUBLIC_KEY);
+    });
+  });
+});
