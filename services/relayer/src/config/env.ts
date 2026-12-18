@@ -196,6 +196,16 @@ export const relayerEnvSchema = z
         message: 'must not be enabled when NODE_ENV is "production"',
       });
     }
+    if (
+      env.NODE_ENV === 'production' &&
+      (env.ALLOWED_ORIGINS === '*' || env.ALLOWED_ORIGINS.includes('*'))
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['ALLOWED_ORIGINS'],
+        message: 'must list at least one explicit origin when NODE_ENV is "production"',
+      });
+    }
   });
 
 export type RelayerEnv = z.infer<typeof relayerEnvSchema>;
