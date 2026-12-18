@@ -57,12 +57,12 @@ export function formatExpiryRemaining(expiresAt: number, nowMs: number): string 
     return 'Expired';
   }
 
-  const totalMinutes = Math.ceil(remainingMs / 60_000);
-  if (totalMinutes < 60) {
+  const totalHours = Math.floor(remainingMs / 3_600_000);
+  if (totalHours < 1) {
+    const totalMinutes = Math.ceil(remainingMs / 60_000);
     return `${totalMinutes} minute${totalMinutes === 1 ? '' : 's'} remaining`;
   }
 
-  const totalHours = Math.floor(remainingMs / 3_600_000);
   if (totalHours < 24) {
     return `${totalHours} hour${totalHours === 1 ? '' : 's'} remaining`;
   }

@@ -26,6 +26,14 @@ describe('formatExpiryRemaining', () => {
     expect(formatExpiryRemaining(now + 60_000, now)).toBe('1 minute remaining');
   });
 
+  it('formats 59.5 minutes as minutes instead of zero hours', () => {
+    expect(formatExpiryRemaining(now + 3_570_000, now)).toBe('60 minutes remaining');
+  });
+
+  it('formats exactly 60 minutes as one hour', () => {
+    expect(formatExpiryRemaining(now + 3_600_000, now)).toBe('1 hour remaining');
+  });
+
   it('formats hours remaining under one day', () => {
     expect(formatExpiryRemaining(now + 5 * 3_600_000, now)).toBe('5 hours remaining');
   });
