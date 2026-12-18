@@ -2,7 +2,7 @@ use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use lru::LruCache;
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Postgres, QueryBuilder, Row};
 use std::num::NonZeroUsize;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -52,6 +52,24 @@ pub fn normalize_asset(asset: Option<&str>) -> (Option<String>, Option<String>) 
                 (Some(s.to_string()), None)
             }
         }
+    }
+}
+
+/// Push the normalized asset filter onto an activity query.
+///
+/// The filter accepts the same shapes as [`normalize_asset`]: a bare code
+/// (`USDC`, `XLM`), `native`, or the canonical `CODE:ISSUER` form. Matching on
+/// `asset_code`/`asset_issuer` (the columns written on insert) makes
+/// `?asset=USDC` match `USDC:G...` rows and `?asset=XLM` match native rows.
+fn push_asset_filter(query: &mut QueryBuilder<Postgres>, asset: &str) {
+    let (asset_code, asset_issuer) = normalize_asset(Some(asset));
+    if let Some(code) = asset_code {
+        query.push(" AND asset_code = ");
+        query.push_bind(code);
+    }
+    if let Some(issuer) = asset_issuer {
+        query.push(" AND asset_issuer = ");
+        query.push_bind(issuer);
     }
 }
 
@@ -373,8 +391,7 @@ pub async fn get_account_activity(
     }
 
     if let Some(ref asset) = filter.asset {
-        query.push(" AND asset = ");
-        query.push_bind(asset);
+        push_asset_filter(&mut query, asset);
     }
 
     if let Some(ref counterparty) = filter.counterparty {
@@ -569,6 +586,39 @@ mod tests {
         let (code, issuer) = normalize_asset(Some(asset));
         assert_eq!(code, Some("CODE".to_string()));
         assert_eq!(issuer, Some("ISSUER:EXTRA".to_string()));
+    }
+
+    // ── asset filter ──────────────────────────────────────────────────────────
+
+    fn asset_filter_sql(asset: &str) -> String {
+        let mut query = QueryBuilder::<Postgres>::new("SELECT 1 FROM account_activity WHERE 1 = 1");
+        push_asset_filter(&mut query, asset);
+        query.into_string()
+    }
+
+    #[test]
+    fn asset_filter_matches_normalized_code_for_bare_code() {
+        let sql = asset_filter_sql("USDC");
+        assert!(sql.contains("asset_code = $1"), "{sql}");
+        assert!(!sql.contains("asset_issuer"), "{sql}");
+        assert!(!sql.contains(" AND asset = "), "{sql}");
+    }
+
+    #[test]
+    fn asset_filter_matches_native_code_for_native_and_xlm() {
+        for asset in ["native", "XLM"] {
+            let sql = asset_filter_sql(asset);
+            assert!(sql.contains("asset_code = $1"), "{asset}: {sql}");
+            assert!(!sql.contains("asset_issuer"), "{asset}: {sql}");
+        }
+    }
+
+    #[test]
+    fn asset_filter_binds_code_and_issuer_for_canonical_form() {
+        let issuer = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN";
+        let sql = asset_filter_sql(&format!("USDC:{issuer}"));
+        assert!(sql.contains("asset_code = $1"), "{sql}");
+        assert!(sql.contains("asset_issuer = $2"), "{sql}");
     }
 
     // ── cursor encoding ───────────────────────────────────────────────────────
