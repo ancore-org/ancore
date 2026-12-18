@@ -62,24 +62,34 @@ export const NETWORK_CONFIGS: Record<StellarNetwork, NetworkConfig> = {
  * Throws an Error if the network is unknown.
  */
 export function getNetworkConfig(network: StellarNetwork): NetworkConfig {
-  const config = NETWORK_CONFIGS[network];
-  if (!config) {
-    throw new Error(`Unknown network: ${network}`);
+  if (!Object.hasOwn(NETWORK_CONFIGS, network)) {
+    throw new Error(`Unknown network: ${String(network)}`);
   }
-  return config;
+  return NETWORK_CONFIGS[network];
 }
 
 /**
  * Resolves a network service endpoint URL (Horizon or Soroban RPC),
- * returning the override URL if provided, otherwise the canonical default.
+ * returning the override URL if provided (validated as http or https),
+ * otherwise the canonical default.
  */
 export function resolveNetworkEndpoint(
   network: StellarNetwork,
   service: 'horizon' | 'rpc',
   overrideUrl?: string
 ): string {
-  if (overrideUrl && overrideUrl.trim()) {
-    return overrideUrl.trim();
+  const trimmed = overrideUrl?.trim();
+  if (trimmed) {
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      throw new Error(`Invalid override URL: ${trimmed}`);
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error(`Unsupported override URL protocol: ${parsed.protocol}`);
+    }
+    return trimmed;
   }
   const config = getNetworkConfig(network);
   return service === 'horizon' ? config.horizonUrl : config.sorobanRpcUrl;
