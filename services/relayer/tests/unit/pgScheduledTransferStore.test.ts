@@ -221,3 +221,43 @@ describe('PgScheduledTransferStore.recordFailureNotification', () => {
     expect(pool.query.mock.calls[0][0]).toContain('INSERT INTO scheduled_transfer_notifications');
   });
 });
+
+describe('PgScheduledTransferStore.updateAfterExecution', () => {
+  it('persists failureReason and returns it with the transfer', async () => {
+    const nextRunAt = new Date('2026-01-02T00:00:00.000Z');
+    const lastExecutionAt = new Date('2026-01-01T00:00:00.000Z');
+    const row = makeTransferRow({
+      status: 'failed',
+      consecutive_failures: 1,
+      failure_reason: 'relay failed',
+    });
+    const pool = makePgPool(new Map([['UPDATE scheduled_transfers', [row]]]));
+    const store = new PgScheduledTransferStore(pool as never);
+
+    const result = await store.updateAfterExecution('xfer-uuid-1', {
+      status: 'failed',
+      nextRunAt: nextRunAt.toISOString(),
+      lastExecutionAt: lastExecutionAt.toISOString(),
+      consecutiveFailures: 1,
+      failureReason: 'relay failed',
+    });
+
+    expect(result?.status).toBe('failed');
+    expect(result?.failureReason).toBe('relay failed');
+    expect(result?.consecutiveFailures).toBe(1);
+
+    const call = pool.query.mock.calls[0];
+    const sql = call[0] as string;
+    const params = call[1] as unknown[];
+    expect(sql).toContain('failure_reason = $5');
+    expect(sql).toContain('WHERE id = $6');
+    expect(params).toEqual([
+      'failed',
+      nextRunAt,
+      lastExecutionAt,
+      1,
+      'relay failed',
+      'xfer-uuid-1',
+    ]);
+  });
+});

@@ -65,6 +65,7 @@ export interface ScheduledTransfer {
   createdAt: string;
   updatedAt: string;
   lastExecutionAt?: string;
+  failureReason?: string;
 }
 
 export interface ScheduledTransferExecutionLog {

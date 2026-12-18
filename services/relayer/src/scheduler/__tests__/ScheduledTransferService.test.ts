@@ -8,13 +8,13 @@ const VALID_SIG = 'b'.repeat(128);
 const ACCOUNT = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
 const RECIPIENT = 'GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
 
-function validBody(startAt: string) {
+function validBody(startAt: string, frequency: 'daily' | 'once' = 'daily') {
   return {
     accountAddress: ACCOUNT,
     to: RECIPIENT,
     amount: '10.5',
     asset: 'XLM',
-    frequency: 'daily' as const,
+    frequency,
     startAt,
     userApproved: true as const,
     relayPayload: {
@@ -107,5 +107,56 @@ describe('ScheduledTransferService execution safeguards', () => {
     expect(await service.get(transfer.id, 'caller-b')).toBeUndefined();
     expect(await service.pause(transfer.id, 'caller-b')).toBeUndefined();
     expect(await service.cancel(transfer.id, 'caller-b')).toBeUndefined();
+  });
+
+  it('records a failed one-time transfer as failed', async () => {
+    const store = new ScheduledTransferStore();
+    const relayService = {
+      executeRelay: jest.fn().mockResolvedValue({
+        success: false,
+        error: { code: 'INVALID_SIGNATURE', message: 'bad sig' },
+        gasUsed: 0,
+      }),
+    };
+    const service = new ScheduledTransferService(store, relayService as never);
+    const start = new Date('2026-01-01T00:00:00.000Z');
+    const transfer = await service.create(validBody(start.toISOString(), 'once'), 'caller-a');
+
+    expect(await service.processDueTransfers(start)).toBe(1);
+
+    const updated = store.getById(transfer.id);
+    expect(updated?.status).toBe('failed');
+    expect(updated?.consecutiveFailures).toBe(1);
+    expect(updated?.failureReason).toBe('bad sig');
+    const executions = await service.listExecutions(transfer.id, 'caller-a');
+    expect(executions).toHaveLength(1);
+    expect(executions[0].outcome).toBe('failed');
+    expect(executions[0].error).toBe('bad sig');
+    expect(await service.processDueTransfers(new Date('2026-01-02T00:00:00.000Z'))).toBe(0);
+  });
+
+  it('records a successful one-time transfer as completed', async () => {
+    const store = new ScheduledTransferStore();
+    const relayService = {
+      executeRelay: jest.fn().mockResolvedValue({
+        success: true,
+        transactionId: 'tx-once',
+        gasUsed: 100,
+      }),
+    };
+    const service = new ScheduledTransferService(store, relayService as never);
+    const start = new Date('2026-01-01T00:00:00.000Z');
+    const transfer = await service.create(validBody(start.toISOString(), 'once'), 'caller-a');
+
+    expect(await service.processDueTransfers(start)).toBe(1);
+
+    const updated = store.getById(transfer.id);
+    expect(updated?.status).toBe('completed');
+    expect(updated?.consecutiveFailures).toBe(0);
+    expect(updated?.failureReason).toBeUndefined();
+    const executions = await service.listExecutions(transfer.id, 'caller-a');
+    expect(executions).toHaveLength(1);
+    expect(executions[0].outcome).toBe('success');
+    expect(executions[0].transactionId).toBe('tx-once');
   });
 });

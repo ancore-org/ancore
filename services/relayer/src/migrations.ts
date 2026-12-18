@@ -6,6 +6,7 @@ const MIGRATIONS = [
   '001_nonce_replay.sql',
   '002_scheduled_transfers.sql',
   '003_jobs_and_idempotency.sql',
+  '004_scheduled_transfer_failed_status.sql',
 ];
 
 /** Apply each relayer migration exactly once before the service accepts traffic. */

@@ -136,6 +136,7 @@ describe('ScheduledTransferService — failure notifications', () => {
       expect.objectContaining({
         status: 'failed',
         consecutiveFailures: 5,
+        failureReason: 'relay failed',
       })
     );
   });
@@ -157,7 +158,7 @@ describe('ScheduledTransferService — failure notifications', () => {
     expect(notifier.onConsecutiveFailure).not.toHaveBeenCalled();
     expect(store.updateAfterExecution).toHaveBeenCalledWith(
       transfer.id,
-      expect.objectContaining({ status: 'failed' })
+      expect.objectContaining({ status: 'failed', failureReason: 'relay failed' })
     );
   });
 
@@ -176,7 +177,7 @@ describe('ScheduledTransferService — failure notifications', () => {
     );
     expect(store.updateAfterExecution).toHaveBeenCalledWith(
       transfer.id,
-      expect.objectContaining({ status: 'failed' })
+      expect.objectContaining({ status: 'failed', failureReason: 'relay failed' })
     );
   });
 
@@ -212,7 +213,7 @@ describe('ScheduledTransferService — once-frequency transfers', () => {
     );
   });
 
-  it('marks a once-frequency transfer completed even on failure', async () => {
+  it('marks a once-frequency transfer failed on failure', async () => {
     const transfer = makeTransfer({ frequency: 'once' });
     const store = makeAsyncStore([transfer]);
     const relayService = makeRelayService(false);
@@ -222,7 +223,7 @@ describe('ScheduledTransferService — once-frequency transfers', () => {
 
     expect(store.updateAfterExecution).toHaveBeenCalledWith(
       'xfer-1',
-      expect.objectContaining({ status: 'completed' })
+      expect.objectContaining({ status: 'failed', failureReason: 'relay failed' })
     );
   });
 });
