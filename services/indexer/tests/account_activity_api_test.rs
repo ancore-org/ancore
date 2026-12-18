@@ -9,7 +9,10 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use ancore_indexer::{api::account_activity, repositories::account_activity::ActivityRecord};
+use ancore_indexer::{
+    api::account_activity,
+    repositories::account_activity::{normalize_asset, ActivityRecord},
+};
 
 async fn response_body_bytes(response: axum::response::Response) -> Bytes {
     response.into_body().collect().await.unwrap().to_bytes()
@@ -57,16 +60,38 @@ async fn insert_test_activity(
     ledger_seq: i64,
     created_at: chrono::DateTime<chrono::Utc>,
 ) -> Uuid {
+    insert_test_activity_with_asset(
+        pool,
+        account_id,
+        activity_type,
+        ledger_seq,
+        created_at,
+        "USDC:GABCD...",
+    )
+    .await
+}
+
+async fn insert_test_activity_with_asset(
+    pool: &PgPool,
+    account_id: &str,
+    activity_type: &str,
+    ledger_seq: i64,
+    created_at: chrono::DateTime<chrono::Utc>,
+    asset: &str,
+) -> Uuid {
+    let (asset_code, asset_issuer) = normalize_asset(Some(asset));
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO account_activity (id, account_id, activity_type, amount, asset, counterparty, tx_hash, ledger_seq, created_at, metadata)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
+        "INSERT INTO account_activity (id, account_id, activity_type, amount, asset, asset_code, asset_issuer, counterparty, tx_hash, ledger_seq, created_at, metadata)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)"
     )
     .bind(id)
     .bind(account_id)
     .bind(activity_type)
     .bind("100.0000000")
-    .bind("USDC:GABCD...")
+    .bind(asset)
+    .bind(asset_code)
+    .bind(asset_issuer)
     .bind("GXYZ...")
     .bind("abc123...")
     .bind(ledger_seq)
@@ -631,4 +656,60 @@ async fn integration_test_filter_by_operation_type() {
     let json_invoke: serde_json::Value = serde_json::from_slice(&body_invoke).unwrap();
     assert_eq!(json_invoke["data"].as_array().unwrap().len(), 1);
     assert_eq!(json_invoke["data"][0]["activity_type"], "invoke");
+}
+
+#[tokio::test]
+#[ignore]
+async fn integration_test_filter_by_normalized_asset() {
+    let (app, pool) = setup_test_app().await;
+
+    let account_id = "GBBM6BKZPEHWYO3E3YKREDPQXMS4VK35YLNU7NFBRI26RAN7GI5POFBB";
+    let issuer = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN";
+    let base_time = chrono::Utc
+        .with_ymd_and_hms(2024, 1, 15, 10, 30, 0)
+        .unwrap();
+
+    insert_test_activity_with_asset(
+        &pool,
+        account_id,
+        "payment",
+        100,
+        base_time,
+        &format!("USDC:{issuer}"),
+    )
+    .await;
+    insert_test_activity_with_asset(
+        &pool,
+        account_id,
+        "payment",
+        101,
+        base_time + chrono::Duration::seconds(1),
+        "native",
+    )
+    .await;
+
+    for (asset, expected) in [("USDC", 1), ("XLM", 1)] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(&format!(
+                        "/api/v1/accounts/{}/activity?asset={}",
+                        account_id, asset
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = response_body_bytes(response).await;
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            json["data"].as_array().unwrap().len(),
+            expected,
+            "asset={asset}"
+        );
+    }
 }
