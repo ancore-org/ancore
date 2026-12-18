@@ -231,40 +231,79 @@ function parseDerSignature(derSig: ArrayBuffer): { r: Uint8Array; s: Uint8Array 
   const b = new Uint8Array(derSig);
   let offset = 0;
 
+  if (b.length < 2) {
+    throw new PasskeySigningError('DER signature: truncated sequence header');
+  }
+
   if (b[offset++] !== 0x30) {
     throw new PasskeySigningError('DER signature: expected SEQUENCE (0x30)');
   }
 
-  // Skip sequence length (short or long form).
-  if (b[offset] & 0x80) {
-    offset += (b[offset] & 0x7f) + 1;
+  // Parse sequence length (short or long form).
+  const lenByte = b[offset++];
+  let seqLen: number;
+  if (lenByte & 0x80) {
+    const lenOctets = lenByte & 0x7f;
+    if (lenOctets === 0 || lenOctets > 4) {
+      throw new PasskeySigningError('DER signature: invalid sequence length encoding');
+    }
+    if (offset + lenOctets > b.length) {
+      throw new PasskeySigningError('DER signature: truncated sequence length');
+    }
+    seqLen = 0;
+    for (let i = 0; i < lenOctets; i++) {
+      seqLen = seqLen * 256 + b[offset++];
+    }
   } else {
-    offset++;
+    seqLen = lenByte;
   }
 
-  if (b[offset++] !== 0x02) {
-    throw new PasskeySigningError('DER signature: expected INTEGER for r');
+  const seqEnd = offset + seqLen;
+  if (seqEnd > b.length) {
+    throw new PasskeySigningError('DER signature: declared length exceeds buffer');
   }
-  const rLen = b[offset++];
-  let r = b.slice(offset, offset + rLen);
-  offset += rLen;
-
-  if (b[offset++] !== 0x02) {
-    throw new PasskeySigningError('DER signature: expected INTEGER for s');
+  if (seqEnd !== b.length) {
+    throw new PasskeySigningError('DER signature: trailing bytes after sequence');
   }
-  const sLen = b[offset++];
-  let s = b.slice(offset, offset + sLen);
 
-  // Strip DER sign-padding zero.
-  if (r.length === 33 && r[0] === 0x00) r = r.slice(1);
-  if (s.length === 33 && s[0] === 0x00) s = s.slice(1);
+  const readInteger = (label: 'r' | 's'): Uint8Array => {
+    if (offset + 2 > seqEnd) {
+      throw new PasskeySigningError(`DER signature: truncated INTEGER header for ${label}`);
+    }
+    if (b[offset++] !== 0x02) {
+      throw new PasskeySigningError(`DER signature: expected INTEGER for ${label}`);
+    }
+    const len = b[offset++];
+    if (len === 0) {
+      throw new PasskeySigningError(`DER signature: empty INTEGER for ${label}`);
+    }
+    if (offset + len > seqEnd) {
+      throw new PasskeySigningError(`DER signature: INTEGER ${label} exceeds sequence length`);
+    }
+    let value = b.slice(offset, offset + len);
+    offset += len;
 
-  const rFixed = new Uint8Array(32);
-  const sFixed = new Uint8Array(32);
-  rFixed.set(r, 32 - r.length);
-  sFixed.set(s, 32 - s.length);
+    // Strip single DER sign-padding zero.
+    if (value.length > 1 && value[0] === 0x00) {
+      value = value.slice(1);
+    }
+    if (value.length > 32) {
+      throw new PasskeySigningError(`DER signature: ${label} exceeds 32 bytes`);
+    }
 
-  return { r: rFixed, s: sFixed };
+    const fixed = new Uint8Array(32);
+    fixed.set(value, 32 - value.length);
+    return fixed;
+  };
+
+  const r = readInteger('r');
+  const s = readInteger('s');
+
+  if (offset !== seqEnd) {
+    throw new PasskeySigningError('DER signature: trailing bytes inside sequence');
+  }
+
+  return { r, s };
 }
 
 /**
