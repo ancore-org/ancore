@@ -218,7 +218,6 @@ async fn main() -> anyhow::Result<()> {
         .burst_size(burst_size)
         .finish()
         .unwrap();
-    let governor_conf = Box::leak(Box::new(governor_conf));
 
     // Connect to the database (shared with the backfill/reprocess commands above).
     let pool = connect_pool().await?;
@@ -335,9 +334,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/metrics", get(metrics_handler))
         .route("/metrics/prometheus", get(prometheus_metrics_handler))
         .fallback(ancore_indexer::api::not_found)
-        .layer(GovernorLayer {
-            config: governor_conf,
-        })
+        .layer(GovernorLayer::new(std::sync::Arc::new(governor_conf)))
         .layer(CorsLayer::permissive())
         .with_state(pool);
 
