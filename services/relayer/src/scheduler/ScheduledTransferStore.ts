@@ -112,7 +112,7 @@ export class ScheduledTransferStore {
     id: string,
     patch: Pick<
       ScheduledTransfer,
-      'status' | 'nextRunAt' | 'lastExecutionAt' | 'consecutiveFailures'
+      'status' | 'nextRunAt' | 'lastExecutionAt' | 'consecutiveFailures' | 'failureReason'
     >
   ): ScheduledTransfer | undefined {
     const transfer = this.transfers.get(id);
