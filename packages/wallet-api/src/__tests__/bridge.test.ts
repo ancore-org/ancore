@@ -4,7 +4,7 @@ import {
   CONTENT_SCRIPT_SOURCE,
   WALLET_API_SOURCE,
 } from '@ancore/wallet-shared';
-import { sendExternalRequest, WalletApiError } from '../bridge';
+import { sendExternalRequest, WalletApiError, WalletTimeoutError } from '../bridge';
 
 describe('sendExternalRequest', () => {
   afterEach(() => {
@@ -72,6 +72,8 @@ describe('sendExternalRequest', () => {
 
     jest.advanceTimersByTime(30_000);
 
-    await expect(promise).rejects.toThrow('Request timed out after 30000ms');
+    const error = await promise.catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(WalletTimeoutError);
+    expect(error).toHaveProperty('message', 'Request timed out after 30000ms');
   });
 });

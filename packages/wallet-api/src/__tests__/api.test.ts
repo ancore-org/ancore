@@ -18,7 +18,7 @@ import {
   signMessage,
   signRelayPayload,
 } from '../index';
-import { WalletApiError, WalletNotInstalledError } from '../bridge';
+import { WalletApiError, WalletNotInstalledError, WalletTimeoutError } from '../bridge';
 
 describe('wallet-api public methods', () => {
   beforeEach(() => {
@@ -86,13 +86,42 @@ describe('wallet-api public methods', () => {
   });
 
   it('isConnected returns false on timeout (missing extension)', async () => {
-    sendExternalRequest.mockRejectedValue(new WalletApiError('Request timed out after 500ms'));
+    sendExternalRequest.mockRejectedValue(new WalletTimeoutError('Request timed out after 500ms'));
     await expect(isConnected()).resolves.toBe(false);
   });
 
   it('getAddress throws WalletNotInstalledError on timeout', async () => {
-    sendExternalRequest.mockRejectedValue(new WalletApiError('Request timed out after 500ms'));
+    sendExternalRequest.mockRejectedValue(new WalletTimeoutError('Request timed out after 500ms'));
     await expect(getAddress()).rejects.toThrow(WalletNotInstalledError);
+  });
+
+  it('getAddress rethrows background errors that mention timed out without treating them as missing extension', async () => {
+    sendExternalRequest.mockRejectedValue(new WalletApiError('relayer timed out'));
+
+    let caught: unknown;
+    try {
+      await getAddress();
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(WalletApiError);
+    expect(caught).not.toBeInstanceOf(WalletNotInstalledError);
+    expect(caught).toMatchObject({ message: 'relayer timed out' });
+  });
+
+  it('isConnected rethrows background errors that mention timed out instead of returning false', async () => {
+    sendExternalRequest.mockRejectedValue(new WalletApiError('relayer timed out'));
+
+    let caught: unknown;
+    try {
+      await isConnected();
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(WalletApiError);
+    expect(caught).toMatchObject({ message: 'relayer timed out' });
   });
 
   it('requestSessionKey forwards policy to the extension bridge', async () => {
