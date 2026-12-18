@@ -255,7 +255,12 @@ describe('relayer env schema', () => {
   describe('RELAYER_USE_MOCK_SUBMISSION in production', () => {
     it('throws EnvValidationError when NODE_ENV=production and mock submission is enabled', () => {
       const attempt = () =>
-        parseEnv({ ...EMPTY, NODE_ENV: 'production', RELAYER_USE_MOCK_SUBMISSION: 'true' });
+        parseEnv({
+          ...EMPTY,
+          NODE_ENV: 'production',
+          ALLOWED_ORIGINS: 'https://app.example.com',
+          RELAYER_USE_MOCK_SUBMISSION: 'true',
+        });
 
       expect(attempt).toThrow(EnvValidationError);
       expect(attempt).toThrow(/RELAYER_USE_MOCK_SUBMISSION: .*production/);
@@ -273,12 +278,45 @@ describe('relayer env schema', () => {
 
     it('allows production when mock submission is disabled', () => {
       expect(
-        parseEnv({ ...EMPTY, NODE_ENV: 'production', RELAYER_USE_MOCK_SUBMISSION: 'false' })
-          .RELAYER_USE_MOCK_SUBMISSION
+        parseEnv({
+          ...EMPTY,
+          NODE_ENV: 'production',
+          ALLOWED_ORIGINS: 'https://app.example.com',
+          RELAYER_USE_MOCK_SUBMISSION: 'false',
+        }).RELAYER_USE_MOCK_SUBMISSION
       ).toBe(false);
-      expect(parseEnv({ ...EMPTY, NODE_ENV: 'production' }).RELAYER_USE_MOCK_SUBMISSION).toBe(
-        false
+      expect(
+        parseEnv({
+          ...EMPTY,
+          NODE_ENV: 'production',
+          ALLOWED_ORIGINS: 'https://app.example.com',
+        }).RELAYER_USE_MOCK_SUBMISSION
+      ).toBe(false);
+    });
+  });
+
+  describe('ALLOWED_ORIGINS in production', () => {
+    it('throws EnvValidationError when production leaves ALLOWED_ORIGINS unset', () => {
+      const attempt = () => parseEnv({ ...EMPTY, NODE_ENV: 'production' });
+
+      expect(attempt).toThrow(EnvValidationError);
+      expect(attempt).toThrow(/ALLOWED_ORIGINS: .*production/);
+    });
+
+    it('rejects wildcard ALLOWED_ORIGINS in production', () => {
+      expect(() => parseEnv({ ...EMPTY, NODE_ENV: 'production', ALLOWED_ORIGINS: '*' })).toThrow(
+        /ALLOWED_ORIGINS: .*production/
       );
+    });
+
+    it('accepts an explicit allowlist in production', () => {
+      const env = parseEnv({
+        ...EMPTY,
+        NODE_ENV: 'production',
+        ALLOWED_ORIGINS: 'https://app.example.com',
+      });
+
+      expect(env.ALLOWED_ORIGINS).toEqual(['https://app.example.com']);
     });
   });
 
