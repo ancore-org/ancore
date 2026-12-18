@@ -48,6 +48,29 @@ function knownRecipientsFromBody(body: unknown): Set<string> | undefined {
 }
 
 /**
+ * Number of trusted reverse-proxy hops in front of this service (#1771).
+ *
+ * Express only reads `X-Forwarded-For` when `trust proxy` is configured.
+ * With the default (unset or non-positive) `req.ip` is the socket peer, so
+ * every client behind a load balancer shares one rate-limit bucket. Set
+ * `TRUST_PROXY_HOPS` to the exact hop count in proxied deployments; invalid
+ * values are treated as 0 so forwarding headers are never trusted by accident.
+ */
+function parseTrustProxyHops(value: string | undefined): number {
+  if (!value) {
+    return 0;
+  }
+
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return 0;
+  }
+
+  const hops = Number(trimmed);
+  return Number.isSafeInteger(hops) ? hops : 0;
+}
+
+/**
  * App factory — exported for testing.
  *
  * Creates and configures the Express application for the AI Agent service.
@@ -55,6 +78,11 @@ function knownRecipientsFromBody(body: unknown): Set<string> | undefined {
  */
 export function createApp(): Express {
   const app = express();
+
+  const trustProxyHops = parseTrustProxyHops(process.env['TRUST_PROXY_HOPS']);
+  if (trustProxyHops > 0) {
+    app.set('trust proxy', trustProxyHops);
+  }
 
   app.use(express.json());
 
