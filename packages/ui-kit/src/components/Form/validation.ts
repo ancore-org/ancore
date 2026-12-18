@@ -24,6 +24,18 @@ export const stellarAddressSchema = z
     message: 'Invalid Stellar address. Must start with G and be 56 characters.',
   });
 
+const MAX_STELLAR_AMOUNT_STROOPS = 9_223_372_036_854_775_807n;
+const STROOPS_PER_UNIT = 10_000_000n;
+
+function isWithinStellarAmountLimit(value: string): boolean {
+  const match = /^(\d+)(?:\.(\d{1,7}))?$/.exec(value);
+  if (!match) {
+    return true;
+  }
+  const stroops = BigInt(match[1]) * STROOPS_PER_UNIT + BigInt(match[2]?.padEnd(7, '0') ?? '0');
+  return stroops <= MAX_STELLAR_AMOUNT_STROOPS;
+}
+
 /**
  * Zod schema for a transaction amount.
  * Accepts decimal strings with up to 7 decimal places (Stellar precision).
@@ -35,6 +47,9 @@ export const amountSchema = z
   .refine((val) => parseFloat(val) > 0, { message: 'Amount must be greater than zero' })
   .refine((val) => /^\d+(\.\d{1,7})?$/.test(val), {
     message: 'Too many decimal places (max 7)',
+  })
+  .refine(isWithinStellarAmountLimit, {
+    message: 'Amount exceeds the maximum Stellar amount (922337203685.4775807)',
   });
 
 /**
