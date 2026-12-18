@@ -1,8 +1,4 @@
-import {
-  deriveKeypairFromMnemonic,
-  validateMnemonicForStellar,
-  deriveMultipleKeypairsFromMnemonic,
-} from '../key-derivation';
+import { deriveKeypairFromMnemonic } from '../key-derivation';
 import { generateMnemonic } from '../mnemonic';
 import { Keypair } from '@stellar/stellar-sdk';
 
@@ -102,84 +98,9 @@ describe('Key Derivation', () => {
     });
   });
 
-  describe('validateMnemonicForStellar', () => {
-    it('should return true for valid mnemonics', () => {
-      expect(validateMnemonicForStellar(testMnemonic)).toBe(true);
-      expect(validateMnemonicForStellar(testMnemonic24)).toBe(true);
-      expect(validateMnemonicForStellar(generateMnemonic())).toBe(true);
-    });
-
-    it('should return false for invalid mnemonics', () => {
-      expect(validateMnemonicForStellar('invalid mnemonic')).toBe(false);
-      expect(validateMnemonicForStellar('')).toBe(false);
-      expect(validateMnemonicForStellar('abandon abandon abandon')).toBe(false); // Too short
-    });
-  });
-
-  describe('deriveMultipleKeypairsFromMnemonic', () => {
-    it('should derive the specified number of keypairs', () => {
-      const keypairs = deriveMultipleKeypairsFromMnemonic(testMnemonic, 5);
-
-      expect(keypairs).toHaveLength(5);
-
-      // All should be different
-      const publicKeys = keypairs.map((kp) => kp.publicKey());
-      const uniqueKeys = new Set(publicKeys);
-      expect(uniqueKeys.size).toBe(5);
-    });
-
-    it('should derive keypairs starting from the specified index', () => {
-      const keypairsFrom0 = deriveMultipleKeypairsFromMnemonic(testMnemonic, 3, 0);
-      const keypairsFrom3 = deriveMultipleKeypairsFromMnemonic(testMnemonic, 3, 3);
-
-      // Keys should be different
-      const keys0 = keypairsFrom0.map((kp) => kp.publicKey());
-      const keys3 = keypairsFrom3.map((kp) => kp.publicKey());
-
-      keys0.forEach((key) => {
-        expect(keys3).not.toContain(key);
-      });
-
-      // But keypairsFrom3[0] should equal keypairsFrom0[3] if we derived more
-      const keypairsFrom0Extended = deriveMultipleKeypairsFromMnemonic(testMnemonic, 4, 0);
-      expect(keypairsFrom3[0].publicKey()).toEqual(keypairsFrom0Extended[3].publicKey());
-    });
-
-    it('should throw error for invalid count', () => {
-      expect(() => deriveMultipleKeypairsFromMnemonic(testMnemonic, 0)).toThrow(
-        'Count must be a positive integer'
-      );
-      expect(() => deriveMultipleKeypairsFromMnemonic(testMnemonic, -1)).toThrow(
-        'Count must be a positive integer'
-      );
-      expect(() => deriveMultipleKeypairsFromMnemonic(testMnemonic, 1.5)).toThrow(
-        'Count must be a positive integer'
-      );
-    });
-
-    it('should throw error for invalid start index', () => {
-      expect(() => deriveMultipleKeypairsFromMnemonic(testMnemonic, 1, -1)).toThrow(
-        'Start index must be a non-negative integer'
-      );
-      expect(() => deriveMultipleKeypairsFromMnemonic(testMnemonic, 1, 0.5)).toThrow(
-        'Start index must be a non-negative integer'
-      );
-    });
-
-    it('should work with single keypair derivation', () => {
-      const keypairs = deriveMultipleKeypairsFromMnemonic(testMnemonic, 1);
-      const singleKeypair = deriveKeypairFromMnemonic(testMnemonic, 0);
-
-      expect(keypairs).toHaveLength(1);
-      expect(keypairs[0].publicKey()).toEqual(singleKeypair.publicKey());
-    });
-  });
-
   describe('Integration with existing mnemonic functions', () => {
     it('should work with generated mnemonics', () => {
       const generatedMnemonic = generateMnemonic();
-
-      expect(validateMnemonicForStellar(generatedMnemonic)).toBe(true);
 
       const keypair = deriveKeypairFromMnemonic(generatedMnemonic, 0);
       expect(keypair).toBeInstanceOf(Keypair);

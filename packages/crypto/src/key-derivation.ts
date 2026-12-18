@@ -46,38 +46,3 @@ export function deriveKeypairFromMnemonic(mnemonic: string, index: number): Keyp
 
   return Keypair.fromRawEd25519Seed(derivedKey.key);
 }
-
-/**
- * Validates if a mnemonic can derive a valid Stellar keypair.
- */
-export function validateMnemonicForStellar(mnemonic: string): boolean {
-  try {
-    deriveKeypairFromMnemonic(mnemonic, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Derives multiple Stellar keypairs from a mnemonic phrase.
- */
-export function deriveMultipleKeypairsFromMnemonic(
-  mnemonic: string,
-  count: number,
-  startIndex: number = 0
-): Keypair[] {
-  if (count <= 0 || !Number.isInteger(count)) {
-    throw new Error('Count must be a positive integer');
-  }
-
-  if (startIndex < 0 || !Number.isInteger(startIndex)) {
-    throw new Error('Start index must be a non-negative integer');
-  }
-
-  const keypairs: Keypair[] = [];
-  for (let i = 0; i < count; i++) {
-    keypairs.push(deriveKeypairFromMnemonic(mnemonic, startIndex + i));
-  }
-  return keypairs;
-}
