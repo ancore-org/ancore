@@ -40,6 +40,18 @@ export const createScheduledTransferSchema = z
   .refine((data) => new Date(data.startAt).getTime() >= Date.now() - 60_000, {
     message: 'startAt must be in the future',
     path: ['startAt'],
+  })
+  .superRefine((data, ctx) => {
+    const parameters = data.relayPayload.parameters;
+    for (const field of ['to', 'amount', 'asset'] as const) {
+      if (parameters[field] !== data[field]) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['relayPayload', 'parameters', field],
+          message: `relayPayload.parameters.${field} must match top-level ${field}`,
+        });
+      }
+    }
   });
 
 export type CreateScheduledTransferInput = z.infer<typeof createScheduledTransferSchema>;
