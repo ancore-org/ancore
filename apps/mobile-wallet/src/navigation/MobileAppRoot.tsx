@@ -58,13 +58,16 @@ function SettingsPanel({ onLock }: { onLock: () => void }) {
   );
 }
 
-export function MobileAppRoot({ env = {} }: { env?: Record<string, string | undefined> }) {
+const DEFAULT_ENV: Record<string, string | undefined> = {};
+
+export function MobileAppRoot({ env = DEFAULT_ENV }: { env?: Record<string, string | undefined> }) {
   const [phase, setPhase] = useState<AppPhase>('loading');
   const [mainRoute, setMainRoute] = useState<MainRoute>('account');
   const [activeAccount, setActiveAccount] = useState<string | undefined>();
   const [isCompromised, setIsCompromised] = useState(false);
   const [warningBypassed, setWarningBypassed] = useState(false);
   const bootstrap = useMemo(() => bootstrapMobileWallet(resolveMobileWalletEnv(env)), [env]);
+  useEffect(() => () => bootstrap.dispose(), [bootstrap]);
   const gate = useAppGate({
     configUrl: bootstrap.environment.remoteConfigUrl,
     appVersion: bootstrap.environment.appVersion,
