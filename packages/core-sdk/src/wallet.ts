@@ -51,11 +51,17 @@ function normalizeAccountIndex(accountIndex: number | undefined): number {
   return resolvedIndex;
 }
 
+/**
+ * Collapses whitespace and validates under the shared @ancore/crypto policy
+ * (12 or 24 English BIP39 words), so import accepts exactly the phrases that
+ * validation and derivation accept (#1806).
+ */
 function normalizeMnemonic(mnemonic: string): string {
-  const normalizedMnemonic = mnemonic.trim().replace(/\s+/g, ' ');
+  const normalizedMnemonic =
+    typeof mnemonic === 'string' ? mnemonic.trim().replace(/\s+/g, ' ') : '';
 
   if (!validateMnemonic(normalizedMnemonic)) {
-    throw new Error('mnemonic must be a valid 12-word BIP39 phrase.');
+    throw new Error('mnemonic must be a valid 12- or 24-word BIP39 phrase.');
   }
 
   return normalizedMnemonic;
