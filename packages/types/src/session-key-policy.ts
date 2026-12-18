@@ -4,10 +4,16 @@
 
 import { z } from 'zod';
 
+/** Minimum valid session key permission bitmask (at least one permission bit set). */
+export const MIN_SESSION_KEY_PERMISSION = 1;
+
+/** Maximum valid 4-bit session key permission bitmask (`0b1111` = 15). */
+export const MAX_SESSION_KEY_PERMISSION = 15;
+
 /**
  * Zod schema for SessionKeyPolicy runtime validation.
- * - expiresAt must be a positive integer (future Unix timestamp in ms)
- * - permissions must be a non-negative integer bitmask
+ * - expiresAt must be a positive integer strictly in the future (Unix timestamp in ms)
+ * - permissions must be an integer bitmask in the range 1..15
  * - allowedContracts is an optional array of C-address strings
  * - maxAmountPerCall is an optional numeric string
  */
@@ -15,8 +21,21 @@ export const SessionKeyPolicySchema = z.object({
   expiresAt: z
     .number()
     .int()
-    .positive('expiresAt must be a positive integer (Unix timestamp in ms)'),
-  permissions: z.number().int().nonnegative('permissions must be a non-negative integer bitmask'),
+    .positive('expiresAt must be a positive integer (Unix timestamp in ms)')
+    .refine((ts) => ts > Date.now(), {
+      message: 'expiresAt must be a future Unix timestamp in ms',
+    }),
+  permissions: z
+    .number()
+    .int('permissions must be an integer bitmask')
+    .min(
+      MIN_SESSION_KEY_PERMISSION,
+      `permissions must be between ${MIN_SESSION_KEY_PERMISSION} and ${MAX_SESSION_KEY_PERMISSION}`
+    )
+    .max(
+      MAX_SESSION_KEY_PERMISSION,
+      `permissions must be between ${MIN_SESSION_KEY_PERMISSION} and ${MAX_SESSION_KEY_PERMISSION}`
+    ),
   allowedContracts: z
     .array(z.string().regex(/^C[A-Z0-9]{55}$/, 'Invalid contract C-address'))
     .optional(),

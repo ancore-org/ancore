@@ -57,11 +57,11 @@ describe('schemas', () => {
     test('parses valid policy with only required fields', () => {
       const policy = {
         expiresAt: Date.now() + 3600_000,
-        permissions: 0,
+        permissions: 1,
       };
       const parsed = SessionKeyPolicySchema.parse(policy);
       expect(parsed.expiresAt).toBeGreaterThan(0);
-      expect(parsed.permissions).toBe(0);
+      expect(parsed.permissions).toBe(1);
       expect(parsed.allowedContracts).toBeUndefined();
       expect(parsed.maxAmountPerCall).toBeUndefined();
     });
@@ -84,7 +84,7 @@ describe('schemas', () => {
     test('rejects invalid contract address in allowedContracts', () => {
       const policy = {
         expiresAt: Date.now() + 1000,
-        permissions: 0,
+        permissions: 1,
         allowedContracts: ['not-a-valid-address'],
       };
       expect(() => SessionKeyPolicySchema.parse(policy)).toThrow();
@@ -93,7 +93,7 @@ describe('schemas', () => {
     test('rejects invalid maxAmountPerCall format', () => {
       const policy = {
         expiresAt: Date.now() + 1000,
-        permissions: 0,
+        permissions: 1,
         maxAmountPerCall: 'abc',
       };
       expect(() => SessionKeyPolicySchema.parse(policy)).toThrow();
@@ -102,7 +102,7 @@ describe('schemas', () => {
     test('accepts empty allowedContracts', () => {
       const policy = {
         expiresAt: Date.now() + 1000,
-        permissions: 0,
+        permissions: 1,
         allowedContracts: [],
       };
       const parsed = SessionKeyPolicySchema.parse(policy);
