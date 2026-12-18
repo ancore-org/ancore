@@ -7,6 +7,8 @@ export interface DialogProps {
   // Legacy props
   isOpen?: boolean;
   onClose?: () => void;
+  label?: string;
+  titleId?: string;
   children: React.ReactNode;
 }
 
@@ -15,6 +17,8 @@ export const Dialog: React.FC<DialogProps> = ({
   onOpenChange,
   isOpen,
   onClose,
+  label,
+  titleId,
   children,
 }) => {
   const isDialogVisible = open !== undefined ? open : isOpen;
@@ -58,6 +62,8 @@ export const Dialog: React.FC<DialogProps> = ({
   return (
     <dialog
       ref={dialogRef}
+      aria-label={titleId ? undefined : label}
+      aria-labelledby={titleId}
       onCancel={handleCancel}
       onClick={handleBackdropClick}
       className={cn(
@@ -73,11 +79,18 @@ export const Dialog: React.FC<DialogProps> = ({
 export const DialogContent: React.FC<{
   children: React.ReactNode;
   className?: string;
-}> = ({ children, className }) => {
+  title?: React.ReactNode;
+  titleId?: string;
+}> = ({ children, className, title, titleId }) => {
   return (
     <div
       className={cn('rounded bg-popover p-4 text-popover-foreground shadow-lg relative', className)}
     >
+      {title ? (
+        <h2 id={titleId} className="mb-2 text-lg font-semibold">
+          {title}
+        </h2>
+      ) : null}
       {children}
     </div>
   );
