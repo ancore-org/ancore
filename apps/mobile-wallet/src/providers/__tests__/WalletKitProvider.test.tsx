@@ -296,4 +296,79 @@ describe('WalletKitProvider', () => {
 
     expect(screen.queryByTestId('sign-auth-entry-sheet')).not.toBeInTheDocument();
   });
+
+  it('responds with a JSON-RPC error when stellar_signXDR has a malformed request id', async () => {
+    const mockWalletKit = createMockWalletKit() as any;
+
+    render(
+      <WalletKitProvider projectId="test-project-id" walletKitInstance={mockWalletKit}>
+        <div>child</div>
+      </WalletKitProvider>
+    );
+
+    mockWalletKit.triggerEvent('session_request', {
+      id: 'abc',
+      topic: 'topic-xdr',
+      session: {
+        topic: 'topic-xdr',
+        peer: { metadata: { name: 'WC dApp', url: 'https://wc.example' } },
+        namespaces: {},
+      },
+      params: {
+        request: {
+          method: 'stellar_signXDR',
+          params: { xdr: 'AAAA' },
+        },
+      },
+    });
+
+    await waitFor(() => {
+      expect(mockWalletKit.respondSessionRequest).toHaveBeenCalledWith({
+        topic: 'topic-xdr',
+        response: {
+          id: 'abc',
+          jsonrpc: '2.0',
+          error: {
+            code: 4001,
+            message: 'Invalid or missing WalletConnect request id',
+          },
+        },
+      });
+    });
+
+    expect(screen.queryByTestId('sign-xdr-sheet')).not.toBeInTheDocument();
+  });
+
+  it('does not leave an unhandled rejection when responding to a malformed signXDR request fails', async () => {
+    const mockWalletKit = createMockWalletKit() as any;
+    mockWalletKit.respondSessionRequest.mockRejectedValueOnce(new Error('Invalid response'));
+
+    render(
+      <WalletKitProvider projectId="test-project-id" walletKitInstance={mockWalletKit}>
+        <div>child</div>
+      </WalletKitProvider>
+    );
+
+    mockWalletKit.triggerEvent('session_request', {
+      id: 'abc',
+      topic: 'topic-xdr',
+      session: {
+        topic: 'topic-xdr',
+        peer: { metadata: { name: 'WC dApp', url: 'https://wc.example' } },
+        namespaces: {},
+      },
+      params: {
+        request: {
+          method: 'stellar_signXDR',
+          params: { xdr: 'AAAA' },
+        },
+      },
+    });
+
+    await waitFor(() => {
+      expect(mockWalletKit.respondSessionRequest).toHaveBeenCalledTimes(1);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByTestId('sign-xdr-sheet')).not.toBeInTheDocument();
+  });
 });
