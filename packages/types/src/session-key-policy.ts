@@ -18,7 +18,7 @@ export const SessionKeyPolicySchema = z.object({
     .positive('expiresAt must be a positive integer (Unix timestamp in ms)'),
   permissions: z.number().int().nonnegative('permissions must be a non-negative integer bitmask'),
   allowedContracts: z
-    .array(z.string().regex(/^C[A-Z0-9]{55}$/, 'Invalid contract C-address'))
+    .array(z.string().regex(/^C[A-Z2-7]{55}$/, 'Invalid contract C-address'))
     .optional(),
   maxAmountPerCall: z
     .string()
