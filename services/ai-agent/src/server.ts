@@ -6,6 +6,7 @@ import { draftIntentRateLimiter } from './middleware/rate-limiter';
 import { requireApiKey } from './middleware/auth';
 import { scoreRisk } from './risk';
 import { generateDraftIntent } from './draft-intent';
+import { HandleResolverTimeoutError } from './handle-resolver';
 import { enforceNoAutonomousExecution } from './guardrail';
 import { redactSecrets } from './logging/redact-secrets';
 import { log } from './logging/logger';
@@ -166,6 +167,12 @@ export function createApp(): Express {
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         log.error({ accountId, error: message }, 'draft_intent_failed');
+
+        // A stalled resolver is an upstream availability problem, not a bad
+        // request: answer 503 quickly instead of hanging the request (#1769).
+        if (err instanceof HandleResolverTimeoutError) {
+          return res.status(503).json({ error: 'Handle resolver timed out' });
+        }
 
         // A recipient we cannot validate or resolve is a question for the user,
         // not a server fault — covers a missing/malformed destination and an
