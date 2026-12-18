@@ -181,7 +181,14 @@ const AmountInput = React.forwardRef<HTMLInputElement, AmountInputProps>(
             <AmountInputBase
               {...props}
               {...field}
-              ref={ref}
+              ref={(element) => {
+                field.ref(element);
+                if (typeof ref === 'function') {
+                  ref(element);
+                } else if (ref) {
+                  (ref as React.MutableRefObject<HTMLInputElement | null>).current = element;
+                }
+              }}
               error={props.error ?? fieldState.error?.message}
             />
           )}

@@ -147,7 +147,14 @@ const AddressInput = React.forwardRef<HTMLInputElement, AddressInputProps>(
             <AddressInputBase
               {...props}
               {...field}
-              ref={ref}
+              ref={(element) => {
+                field.ref(element);
+                if (typeof ref === 'function') {
+                  ref(element);
+                } else if (ref) {
+                  (ref as React.MutableRefObject<HTMLInputElement | null>).current = element;
+                }
+              }}
               recentRecipients={recentRecipients}
               onSelectRecent={(address) => {
                 field.onChange(address);
