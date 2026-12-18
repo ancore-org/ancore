@@ -1,4 +1,9 @@
-import { decryptSecretKey, generateMnemonic } from '@ancore/crypto';
+import {
+  decryptSecretKey,
+  deriveKeypairFromMnemonic,
+  generateMnemonic,
+  validateMnemonic,
+} from '@ancore/crypto';
 
 import { createWallet, deriveContractId, importWallet, restoreWallet } from '../wallet';
 
@@ -41,9 +46,35 @@ describe('wallet material helpers', () => {
     expect(restoredMnemonic).toBe(created.mnemonic);
   });
 
+  describe('mnemonic length policy (#1806)', () => {
+    const abandon = (n: number) => Array<string>(n).fill('abandon');
+    const mnemonic24 = [...abandon(23), 'art'].join(' ');
+    // Checksum-valid BIP39, but 15 words is outside the supported 12/24 policy.
+    const mnemonic15 = [...abandon(14), 'address'].join(' ');
+
+    it('imports a 24-word phrase that validation and derivation accept', async () => {
+      expect(validateMnemonic(mnemonic24)).toBe(true);
+
+      const imported = await importWallet({ mnemonic: mnemonic24 });
+
+      expect(imported.mnemonic).toBe(mnemonic24);
+      expect(imported.publicKey).toBe(deriveKeypairFromMnemonic(mnemonic24, 0).publicKey());
+      expect(imported.publicKey).toBe('GB3TCCIC6KLYKM72PX7KA6RNYC2BHC7DQYDMEAAN7PDMUZQD7UKJGSSY');
+    });
+
+    it('rejects a 15-word phrase, as validation and derivation do', async () => {
+      expect(validateMnemonic(mnemonic15)).toBe(false);
+      expect(() => deriveKeypairFromMnemonic(mnemonic15, 0)).toThrow('Invalid mnemonic phrase');
+
+      await expect(importWallet({ mnemonic: mnemonic15 })).rejects.toThrow(
+        'mnemonic must be a valid 12- or 24-word BIP39 phrase.'
+      );
+    });
+  });
+
   it('rejects malformed mnemonics during import', async () => {
     await expect(importWallet({ mnemonic: 'not a real mnemonic' })).rejects.toThrow(
-      'mnemonic must be a valid 12-word BIP39 phrase.'
+      'mnemonic must be a valid 12- or 24-word BIP39 phrase.'
     );
   });
 

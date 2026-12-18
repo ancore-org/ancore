@@ -19,16 +19,15 @@ describe('validateMnemonic', () => {
 
   it('returns false for an invalid length (e.g. 15 words) even if technically valid BIP39', () => {
     const valid15WordMnemonic = bip39.generateMnemonic(160); // 160 bits = 15 words
-    // BIP39 validation would be true for 15 words, but our requirement is strictly 12 words
+    // BIP39 validation would be true for 15 words, but only 12 and 24 are supported
     expect(bip39.validateMnemonic(valid15WordMnemonic)).toBe(true);
     expect(validateMnemonic(valid15WordMnemonic)).toBe(false);
   });
 
-  it('returns false for a valid 24-word mnemonic because the public API is restricted to 12 words', () => {
+  it('returns true for a valid 24-word mnemonic (shared 12/24 policy, #1806)', () => {
     const valid24WordMnemonic = bip39.generateMnemonic(256);
 
-    expect(bip39.validateMnemonic(valid24WordMnemonic)).toBe(true);
-    expect(validateMnemonic(valid24WordMnemonic)).toBe(false);
+    expect(validateMnemonic(valid24WordMnemonic)).toBe(true);
   });
 
   it('returns false for an invalid length (e.g. 11 words)', () => {
