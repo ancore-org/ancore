@@ -360,6 +360,9 @@ importers:
       '@react-native-async-storage/async-storage':
         specifier: ^2.0.0
         version: 2.2.0(react-native@0.76.9(@babel/core@7.29.7)(@babel/preset-env@8.0.7(@babel/core@7.29.7))(@types/react@18.3.29)(react@18.3.1))
+      '@react-native-clipboard/clipboard':
+        specifier: ^1.17.2
+        version: 1.17.2(react-native@0.76.9(@babel/core@7.29.7)(@babel/preset-env@8.0.7(@babel/core@7.29.7))(@types/react@18.3.29)(react@18.3.1))(react@18.3.1)
       '@reown/walletkit':
         specifier: ^1.5.5
         version: 1.5.5(@react-native-async-storage/async-storage@2.2.0(react-native@0.76.9(@babel/core@7.29.7)(@babel/preset-env@8.0.7(@babel/core@7.29.7))(@types/react@18.3.29)(react@18.3.1)))(react-native@0.76.9(@babel/core@7.29.7)(@babel/preset-env@8.0.7(@babel/core@7.29.7))(@types/react@18.3.29)(react@18.3.1))(typescript@7.0.2)(zod@3.25.76)
@@ -393,6 +396,9 @@ importers:
       react-native-biometrics:
         specifier: ^3.0.1
         version: 3.0.1(react-native@0.76.9(@babel/core@7.29.7)(@babel/preset-env@8.0.7(@babel/core@7.29.7))(@types/react@18.3.29)(react@18.3.1))
+      react-native-haptic-feedback:
+        specifier: ^3.0.0
+        version: 3.0.0(react-native@0.76.9(@babel/core@7.29.7)(@babel/preset-env@8.0.7(@babel/core@7.29.7))(@types/react@18.3.29)(react@18.3.1))(react@18.3.1)
       react-native-keychain:
         specifier: ^10.0.0
         version: 10.0.0
@@ -3935,6 +3941,19 @@ packages:
     resolution: {integrity: sha512-gvRvjR5JAaUZF8tv2Kcq/Gbt3JHwbKFYfmb445rhOj6NUMx3qPLixmDx5pZAyb9at1bYvJ4/eTUipU5aki45xw==}
     peerDependencies:
       react-native: ^0.0.0-0 || >=0.65 <1.0
+
+  '@react-native-clipboard/clipboard@1.17.2':
+    resolution: {integrity: sha512-QiV/YmV/6rY7g4P9iBVn6Pk8FPmxN69JeEevmoeci/QPEak33GxyfstuUCjxrL1D7Wm83emLfzXIoEuII+9AHg==}
+    peerDependencies:
+      react: '>= 16.9.0'
+      react-native: '>= 0.61.5'
+      react-native-macos: '>= 0.61.0'
+      react-native-windows: '>= 0.61.0'
+    peerDependenciesMeta:
+      react-native-macos:
+        optional: true
+      react-native-windows:
+        optional: true
 
   '@react-native-community/netinfo@11.5.2':
     resolution: {integrity: sha512-/g0m65BtX9HU+bPiCH2517bOHpEIUsGrWFXDzi1a5nNKn5KujQgm04WhL7/OSXWKHyrT8VVtUoJA0XKRxueBpQ==}
@@ -8475,6 +8494,15 @@ packages:
     resolution: {integrity: sha512-4BTbDbRmS7iPdhYLRcz3PGFIpFJBwNZg9g42iwa2P6FOv9vZj/xJc678RZXnLNZzd0qd7Q3CCF6Yd+CU2eoXKQ==}
     peerDependencies:
       react-native: '>=0.56'
+
+  react-native-haptic-feedback@3.0.0:
+    resolution: {integrity: sha512-yxBQFHhXU8S0xupGtzDRToGw5yMWezUdLzxtlx2Oi9YpjPwprWZWCw8foPt0S2t84B0ZikzZYyOHiMSXIelUxg==}
+    peerDependencies:
+      react: '>=18.0.0'
+      react-native: '>=0.71.0'
+    peerDependenciesMeta:
+      react:
+        optional: true
 
   react-native-keychain@10.0.0:
     resolution: {integrity: sha512-YzPKSAnSzGEJ12IK6CctNLU79T1W15WDrElRQ+1/FsOazGX9ucFPTQwgYe8Dy8jiSEDJKM4wkVa3g4lD2Z+Pnw==}
@@ -14025,6 +14053,11 @@ snapshots:
     dependencies:
       merge-options: 3.0.4
       react-native: 0.76.9(@babel/core@8.0.9)(@babel/preset-env@8.0.7(@babel/core@8.0.9))(@types/react@18.3.29)(react@18.3.1)
+
+  '@react-native-clipboard/clipboard@1.17.2(react-native@0.76.9(@babel/core@7.29.7)(@babel/preset-env@8.0.7(@babel/core@7.29.7))(@types/react@18.3.29)(react@18.3.1))(react@18.3.1)':
+    dependencies:
+      react: 18.3.1
+      react-native: 0.76.9(@babel/core@7.29.7)(@babel/preset-env@8.0.7(@babel/core@7.29.7))(@types/react@18.3.29)(react@18.3.1)
 
   '@react-native-community/netinfo@11.5.2(react-native@0.76.9(@babel/core@7.29.7)(@babel/preset-env@8.0.7(@babel/core@7.29.7))(@types/react@18.3.29)(react@18.3.1))(react@18.3.1)':
     dependencies:
@@ -20006,6 +20039,11 @@ snapshots:
     dependencies:
       fast-base64-decode: 1.0.0
       react-native: 0.76.9(@babel/core@8.0.9)(@babel/preset-env@8.0.7(@babel/core@8.0.9))(@types/react@18.3.29)(react@18.3.1)
+
+  react-native-haptic-feedback@3.0.0(react-native@0.76.9(@babel/core@7.29.7)(@babel/preset-env@8.0.7(@babel/core@7.29.7))(@types/react@18.3.29)(react@18.3.1))(react@18.3.1):
+    dependencies:
+      react: 18.3.1
+      react-native: 0.76.9(@babel/core@7.29.7)(@babel/preset-env@8.0.7(@babel/core@7.29.7))(@types/react@18.3.29)(react@18.3.1)
 
   react-native-keychain@10.0.0: {}
 
