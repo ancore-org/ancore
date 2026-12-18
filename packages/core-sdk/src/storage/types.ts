@@ -1,4 +1,8 @@
 export interface EncryptedPayload {
+  /** Payload schema version (omitted on legacy v1 payloads) */
+  version?: number;
+  /** PBKDF2 iteration count used for key derivation (omitted on legacy v1 payloads) */
+  iterations?: number;
   /** Base64-encoded Initialization Vector */
   iv: string;
   /** Base64-encoded Salt used for PBKDF2 */

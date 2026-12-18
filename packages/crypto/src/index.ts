@@ -48,7 +48,12 @@ export { keyFingerprint } from './fingerprint';
 export { validatePasswordStrength } from './password';
 
 // Encryption
-export { encryptSecretKey, decryptSecretKey } from './encryption';
+export {
+  encryptSecretKey,
+  decryptSecretKey,
+  PBKDF2_ITERATIONS_V1,
+  PBKDF2_ITERATIONS_V2,
+} from './encryption';
 export type { EncryptedSecretKeyPayload } from './encryption';
 
 // BIP39 Checksum Validation

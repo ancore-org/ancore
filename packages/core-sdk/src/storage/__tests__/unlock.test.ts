@@ -12,6 +12,7 @@ if (!globalThis.atob) {
 }
 
 import { SecureStorageManager } from '../secure-storage-manager';
+import { PBKDF2_ITERATIONS_V1, PBKDF2_ITERATIONS_V2 } from '../encryption-primitives';
 import { StorageAdapter } from '../types';
 
 class MockStorageAdapter implements StorageAdapter {
@@ -469,6 +470,21 @@ describe('SecureStorageManager - Verification Payload', () => {
       const result = await verifyPassword();
 
       expect(result).toBe(false);
+      expect(manager.isUnlocked).toBe(false);
+    });
+
+    it('should leave vault locked and reject saveItem when unlock fails due to missing verification payload (#1802)', async () => {
+      // Simulate a vault with master_salt present but no verification_payload
+      const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+      await storage.set('master_salt', Buffer.from(salt).toString('base64'));
+
+      const unlocked = await manager.unlock('any-password');
+
+      expect(unlocked).toBe(false);
+      expect(manager.isUnlocked).toBe(false);
+      await expect(manager.saveItem('secret', { value: 1 })).rejects.toThrow(
+        'Storage manager is locked'
+      );
     });
 
     it('should return false and clear encryption key when decryption fails', async () => {
@@ -1134,7 +1150,7 @@ describe('SecureStorageManager - Backward Compatibility (Task 7.1)', () => {
   });
 
   describe('EncryptedPayload structure preservation', () => {
-    it('should maintain EncryptedPayload structure with iv, salt, and data fields', async () => {
+    it('should maintain EncryptedPayload structure with version, iterations, iv, salt, and data fields', async () => {
       const password = 'test-password';
       const accountData = { privateKey: '0xSECRET' };
 
@@ -1143,17 +1159,100 @@ describe('SecureStorageManager - Backward Compatibility (Task 7.1)', () => {
 
       const storedPayload = await storage.get('account');
 
-      // Verify structure has exactly three fields
+      // Verify structure includes versioned KDF metadata alongside encrypted fields
       const keys = Object.keys(storedPayload);
-      expect(keys.length).toBe(3);
+      expect(keys.length).toBe(5);
+      expect(keys).toContain('version');
+      expect(keys).toContain('iterations');
       expect(keys).toContain('iv');
       expect(keys).toContain('salt');
       expect(keys).toContain('data');
 
-      // Verify all fields are strings (base64)
+      expect(storedPayload.version).toBe(2);
+      expect(storedPayload.iterations).toBe(PBKDF2_ITERATIONS_V2);
+
+      // Verify encrypted fields are strings (base64)
       expect(typeof storedPayload.iv).toBe('string');
       expect(typeof storedPayload.salt).toBe('string');
       expect(typeof storedPayload.data).toBe('string');
+    });
+
+    it('should unlock and decrypt a legacy v1 vault encrypted with 100,000 iterations (#1804)', async () => {
+      const password = 'legacy-vault-password';
+      const accountData = { privateKey: '0xLEGACY_V1_KEY' };
+      const masterSalt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+
+      // Derive v1 master key (100,000 iterations)
+      const pwKey = await globalThis.crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(password),
+        { name: 'PBKDF2' },
+        false,
+        ['deriveBits']
+      );
+      const keyMaterial = await globalThis.crypto.subtle.deriveBits(
+        {
+          name: 'PBKDF2',
+          salt: masterSalt,
+          iterations: PBKDF2_ITERATIONS_V1,
+          hash: 'SHA-256',
+        },
+        pwKey,
+        256
+      );
+      const baseKey = await globalThis.crypto.subtle.importKey(
+        'raw',
+        keyMaterial,
+        { name: 'PBKDF2' },
+        false,
+        ['deriveKey']
+      );
+
+      const encryptV1 = async (plaintext: string) => {
+        const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+        const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+        const aesKey = await globalThis.crypto.subtle.deriveKey(
+          { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS_V1, hash: 'SHA-256' },
+          baseKey,
+          { name: 'AES-GCM', length: 256 },
+          false,
+          ['encrypt']
+        );
+        const data = await globalThis.crypto.subtle.encrypt(
+          { name: 'AES-GCM', iv },
+          aesKey,
+          new TextEncoder().encode(plaintext)
+        );
+        return {
+          salt: Buffer.from(salt).toString('base64'),
+          iv: Buffer.from(iv).toString('base64'),
+          data: Buffer.from(data).toString('base64'),
+        };
+      };
+
+      await storage.set('master_salt', Buffer.from(masterSalt).toString('base64'));
+      await storage.set(
+        'verification_payload',
+        await encryptV1(JSON.stringify({ marker: 'KIRO_VERIFICATION_V1', timestamp: Date.now() }))
+      );
+      await storage.set('account', await encryptV1(JSON.stringify(accountData)));
+
+      const unlocked = await manager.unlock(password);
+      expect(unlocked).toBe(true);
+      expect(manager.isUnlocked).toBe(true);
+      await expect(manager.getAccount()).resolves.toEqual(accountData);
+
+      // New writes use v2 metadata and remain decryptable after relocking
+      const updatedAccount = { privateKey: '0xUPDATED_KEY' };
+      await manager.saveAccount(updatedAccount);
+      const updatedStored = await storage.get('account');
+      expect(updatedStored.version).toBe(2);
+      expect(updatedStored.iterations).toBe(PBKDF2_ITERATIONS_V2);
+
+      manager.lock();
+      const reopened = new SecureStorageManager(storage);
+      await expect(reopened.unlock(password)).resolves.toBe(true);
+      await expect(reopened.getAccount()).resolves.toEqual(updatedAccount);
     });
 
     it('should use per-payload salts for each encryption operation', async () => {
@@ -1246,8 +1345,8 @@ describe('SecureStorageManager - Backward Compatibility (Task 7.1)', () => {
 
       // Verify both payloads have the same structure
       expect(Object.keys(payload1).sort()).toEqual(Object.keys(payload2).sort());
-      expect(Object.keys(payload1).sort()).toEqual(['data', 'iv', 'salt']);
-      expect(Object.keys(payload2).sort()).toEqual(['data', 'iv', 'salt']);
+      expect(Object.keys(payload1).sort()).toEqual(['data', 'iterations', 'iv', 'salt', 'version']);
+      expect(Object.keys(payload2).sort()).toEqual(['data', 'iterations', 'iv', 'salt', 'version']);
     });
 
     it('should verify all base64 fields are properly encoded', async () => {
