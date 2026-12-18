@@ -335,6 +335,7 @@ export class SecureStorageManager {
   private async verifyPassword(): Promise<boolean> {
     const payload = await this.readEncryptedPayload(VERIFICATION_PAYLOAD_STORAGE_KEY);
     if (!payload) {
+      this.encryptionKey = null;
       return false;
     }
 

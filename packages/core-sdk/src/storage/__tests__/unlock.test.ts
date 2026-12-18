@@ -471,6 +471,20 @@ describe('SecureStorageManager - Verification Payload', () => {
       expect(result).toBe(false);
     });
 
+    it('should leave the manager locked when unlock has no verification payload', async () => {
+      const masterSalt = new Uint8Array(16);
+      globalThis.crypto.getRandomValues(masterSalt);
+      await storage.set('master_salt', Buffer.from(masterSalt).toString('base64'));
+
+      const result = await manager.unlock('test-password');
+
+      expect(result).toBe(false);
+      expect(manager.isUnlocked).toBe(false);
+      await expect(manager.saveItem('test-key', { value: 1 })).rejects.toThrow(
+        'Storage manager is locked'
+      );
+    });
+
     it('should return false and clear encryption key when decryption fails', async () => {
       // Set up encryption key with password1 and create verification payload
       const password1 = 'correct-password';
