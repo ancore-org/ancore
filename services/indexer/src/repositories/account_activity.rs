@@ -41,7 +41,6 @@ pub struct ActivityRecord {
 /// | `"native"`       | `"XLM"`    | `None`        |
 /// | `"USDC:GABC..."` | `"USDC"`   | `Some("GABC...")`|
 /// | `None`           | `None`     | `None`        |
-#[allow(dead_code)] // exercised by integration tests; ingest wiring lands separately
 pub fn normalize_asset(asset: Option<&str>) -> (Option<String>, Option<String>) {
     match asset {
         None => (None, None),
@@ -58,7 +57,6 @@ pub fn normalize_asset(asset: Option<&str>) -> (Option<String>, Option<String>) 
 
 /// Parameters for inserting a new activity record.
 #[derive(Debug, Clone)]
-#[allow(dead_code)] // exercised by integration tests; ingest wiring lands separately
 pub struct InsertActivity {
     pub account_id: String,
     pub activity_type: String,

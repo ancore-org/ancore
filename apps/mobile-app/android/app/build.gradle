@@ -9,7 +9,8 @@ react {
     debuggableVariants = ["devDebug", "prodDebug"]
 }
 
-def enableProguardInReleaseBuilds = false
+// Keep release artifacts small and obfuscated; debug variants remain unminified.
+def enableProguardInReleaseBuilds = true
 
 def getEnv(String key, String fallback = "") {
     return System.getenv(key) ?: fallback
