@@ -60,8 +60,10 @@ const AmountInputBase = React.forwardRef<HTMLInputElement, AmountInputBaseProps>
     const handleChange = React.useCallback(
       (e: React.ChangeEvent<HTMLInputElement>) => {
         const raw = e.target.value;
-        // Allow only digits and one decimal point
-        const sanitised = raw.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
+        const digitsAndDots = raw.replace(/[^0-9.]/g, '');
+        const firstDot = digitsAndDots.indexOf('.');
+        const secondDot = firstDot === -1 ? -1 : digitsAndDots.indexOf('.', firstDot + 1);
+        const sanitised = secondDot === -1 ? digitsAndDots : digitsAndDots.slice(0, secondDot);
         if (sanitised !== raw) {
           e.target.value = sanitised;
         }

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { AmountInput } from '@/components/Form/AmountInput';
@@ -75,6 +75,20 @@ describe('AmountInput (standalone)', () => {
     render(<AmountInput label="Amount" onChange={onChange} />);
     await user.type(screen.getByLabelText('Amount'), '10.5');
     expect(onChange).toHaveBeenCalled();
+  });
+
+  it('truncates input at a second decimal point instead of merging digits', () => {
+    render(<AmountInput label="Amount" />);
+    const input = screen.getByLabelText<HTMLInputElement>('Amount');
+
+    fireEvent.change(input, { target: { value: '1.2.3' } });
+    expect(input.value).toBe('1.2');
+
+    fireEvent.change(input, { target: { value: '1.2.3.4' } });
+    expect(input.value).toBe('1.2');
+
+    fireEvent.change(input, { target: { value: '12.34' } });
+    expect(input.value).toBe('12.34');
   });
 
   it('has inputMode decimal for mobile keyboards', () => {
