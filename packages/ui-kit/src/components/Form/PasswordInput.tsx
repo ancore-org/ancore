@@ -71,10 +71,27 @@ export interface PasswordInputBaseProps extends Omit<
 }
 
 const PasswordInputBase = React.forwardRef<HTMLInputElement, PasswordInputBaseProps>(
-  ({ label = 'Password', error, showStrength = false, className, id, value, ...props }, ref) => {
+  (
+    {
+      label = 'Password',
+      error,
+      showStrength = false,
+      className,
+      id,
+      value,
+      'aria-describedby': ariaDescribedBy,
+      'aria-invalid': ariaInvalid,
+      ...props
+    },
+    ref
+  ) => {
     const [visible, setVisible] = React.useState(false);
     const inputId = id ?? label.toLowerCase().replace(/\s+/g, '-');
     const strengthId = `${inputId}-strength`;
+    const describedBy =
+      [ariaDescribedBy, error ? `${inputId}-error` : null, showStrength ? strengthId : null]
+        .filter(Boolean)
+        .join(' ') || undefined;
 
     const currentValue = typeof value === 'string' ? value : '';
 
@@ -94,12 +111,8 @@ const PasswordInputBase = React.forwardRef<HTMLInputElement, PasswordInputBasePr
             id={inputId}
             type={visible ? 'text' : 'password'}
             autoComplete="current-password"
-            aria-invalid={!!error}
-            aria-describedby={
-              [error ? `${inputId}-error` : null, showStrength ? strengthId : null]
-                .filter(Boolean)
-                .join(' ') || undefined
-            }
+            aria-invalid={ariaInvalid ?? !!error}
+            aria-describedby={describedBy}
             className={cn('pr-10', error && 'border-destructive focus-visible:ring-destructive')}
             value={value}
             {...props}
