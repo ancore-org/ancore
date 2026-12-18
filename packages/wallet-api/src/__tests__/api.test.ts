@@ -18,7 +18,7 @@ import {
   signMessage,
   signRelayPayload,
 } from '../index';
-import { WalletApiError, WalletNotInstalledError } from '../bridge';
+import { WalletApiError, WalletNotInstalledError, WalletTimeoutError } from '../bridge';
 
 describe('wallet-api public methods', () => {
   beforeEach(() => {
@@ -85,14 +85,34 @@ describe('wallet-api public methods', () => {
     expect(sendExternalRequest).toHaveBeenCalledWith(ExternalApiMethod.IS_CONNECTED, {}, 500);
   });
 
-  it('isConnected returns false on timeout (missing extension)', async () => {
-    sendExternalRequest.mockRejectedValue(new WalletApiError('Request timed out after 500ms'));
+  it('isConnected returns false on bridge timeout (missing extension)', async () => {
+    sendExternalRequest.mockRejectedValue(new WalletTimeoutError(500));
     await expect(isConnected()).resolves.toBe(false);
   });
 
-  it('getAddress throws WalletNotInstalledError on timeout', async () => {
-    sendExternalRequest.mockRejectedValue(new WalletApiError('Request timed out after 500ms'));
+  it('isConnected rethrows background WalletApiError even if message contains timed out (#1811)', async () => {
+    sendExternalRequest.mockRejectedValue(new WalletApiError('relayer timed out'));
+    await expect(isConnected()).rejects.toThrow(new WalletApiError('relayer timed out'));
+  });
+
+  it('getAddress throws WalletNotInstalledError on bridge timeout', async () => {
+    sendExternalRequest.mockRejectedValue(new WalletTimeoutError(500));
     await expect(getAddress()).rejects.toThrow(WalletNotInstalledError);
+  });
+
+  it('getAddress rejects with WalletApiError (not WalletNotInstalledError) on background error containing timed out (#1811)', async () => {
+    sendExternalRequest.mockRejectedValue(new WalletApiError('relayer timed out'));
+
+    let caught: unknown;
+    try {
+      await getAddress();
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(WalletApiError);
+    expect(caught).not.toBeInstanceOf(WalletNotInstalledError);
+    expect((caught as Error).message).toBe('relayer timed out');
   });
 
   it('requestSessionKey forwards policy to the extension bridge', async () => {

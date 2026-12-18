@@ -4,7 +4,7 @@ import {
   CONTENT_SCRIPT_SOURCE,
   WALLET_API_SOURCE,
 } from '@ancore/wallet-shared';
-import { sendExternalRequest, WalletApiError } from '../bridge';
+import { sendExternalRequest, WalletApiError, WalletTimeoutError } from '../bridge';
 
 describe('sendExternalRequest', () => {
   afterEach(() => {
@@ -64,7 +64,7 @@ describe('sendExternalRequest', () => {
     postMessage.mockRestore();
   });
 
-  it('rejects after the configured timeout', async () => {
+  it('rejects with WalletTimeoutError after the configured timeout', async () => {
     jest.useFakeTimers();
     jest.spyOn(window, 'postMessage').mockImplementation(() => {});
 
@@ -72,6 +72,16 @@ describe('sendExternalRequest', () => {
 
     jest.advanceTimersByTime(30_000);
 
-    await expect(promise).rejects.toThrow('Request timed out after 30000ms');
+    let caught: unknown;
+    try {
+      await promise;
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBeInstanceOf(WalletTimeoutError);
+    expect(caught).toBeInstanceOf(WalletApiError);
+    expect((caught as WalletTimeoutError).timeoutMs).toBe(30_000);
+    expect((caught as Error).message).toBe('Request timed out after 30000ms');
   });
 });
