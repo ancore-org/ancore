@@ -50,11 +50,15 @@ const AmountInputBase = React.forwardRef<HTMLInputElement, AmountInputBaseProps>
       className,
       id,
       onChange,
+      'aria-describedby': ariaDescribedBy,
+      'aria-invalid': ariaInvalid,
       ...props
     },
     ref
   ) => {
     const inputId = id ?? label.toLowerCase().replace(/\s+/g, '-');
+    const describedBy =
+      [ariaDescribedBy, error ? `${inputId}-error` : null].filter(Boolean).join(' ') || undefined;
 
     /** Strip characters that are not digits or a single decimal point. */
     const handleChange = React.useCallback(
@@ -93,8 +97,8 @@ const AmountInputBase = React.forwardRef<HTMLInputElement, AmountInputBaseProps>
             type="text"
             inputMode="decimal"
             placeholder="0.00"
-            aria-invalid={!!error}
-            aria-describedby={error ? `${inputId}-error` : undefined}
+            aria-invalid={ariaInvalid ?? !!error}
+            aria-describedby={describedBy}
             className={cn(
               onMax && 'pr-14',
               error && 'border-destructive focus-visible:ring-destructive'

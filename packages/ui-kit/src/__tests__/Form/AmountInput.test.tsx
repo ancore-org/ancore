@@ -91,4 +91,18 @@ describe('AmountInput (standalone)', () => {
     render(<AmountInput label="Amount" value="42.5" onChange={() => {}} />);
     expect(screen.getByLabelText<HTMLInputElement>('Amount').value).toBe('42.5');
   });
+
+  it('keeps the internal error reference when a consumer supplies aria-describedby', () => {
+    render(
+      <>
+        <p id="amount-hint">Enter an amount</p>
+        <AmountInput label="Amount" error="Insufficient balance" aria-describedby="amount-hint" />
+      </>
+    );
+    const input = screen.getByLabelText('Amount');
+    const error = screen.getByRole('alert');
+    const describedBy = input.getAttribute('aria-describedby')?.split(' ') ?? [];
+    expect(describedBy).toEqual(expect.arrayContaining(['amount-hint', error.id]));
+    expect(document.getElementById(error.id)).toBe(error);
+  });
 });
