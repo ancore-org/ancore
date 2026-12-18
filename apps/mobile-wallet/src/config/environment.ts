@@ -123,7 +123,19 @@ export const loadMobileWalletEnvironment = (
     walletConnectProjectId: source.WALLETCONNECT_PROJECT_ID?.trim() || undefined,
     remoteConfigUrl: source.ANCORE_MOBILE_REMOTE_CONFIG_URL?.trim() || undefined,
     appVersion: source.ANCORE_MOBILE_APP_VERSION?.trim() || undefined,
-    remoteConfigBypass: source.ANCORE_MOBILE_REMOTE_CONFIG_BYPASS?.trim() === 'true',
+    remoteConfigBypass: (() => {
+      const bypassRequested = source.ANCORE_MOBILE_REMOTE_CONFIG_BYPASS?.trim() === 'true';
+      if (!bypassRequested) {
+        return false;
+      }
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        return true;
+      }
+      console.warn(
+        'ANCORE_MOBILE_REMOTE_CONFIG_BYPASS is only honored in development builds; ignoring it.'
+      );
+      return false;
+    })(),
   };
 };
 

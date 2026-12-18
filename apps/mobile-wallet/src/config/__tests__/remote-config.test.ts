@@ -17,6 +17,24 @@ const baseConfig: RemoteAppConfig = {
   maintenanceMode: false,
 };
 
+const setDevBuild = (value: boolean | undefined): void => {
+  const globalWithDev = globalThis as typeof globalThis & { __DEV__?: boolean };
+  if (value === undefined) {
+    delete globalWithDev.__DEV__;
+  } else {
+    globalWithDev.__DEV__ = value;
+  }
+};
+
+beforeEach(() => {
+  setDevBuild(true);
+});
+
+afterEach(() => {
+  setDevBuild(undefined);
+  jest.restoreAllMocks();
+});
+
 const fetchReturning = (payload: unknown, ok = true, status = 200): FetchLike => {
   return jest.fn().mockResolvedValue({
     ok,
@@ -185,6 +203,37 @@ describe('evaluateAppGate', () => {
       })
     ).toEqual({ status: 'ok' });
   });
+
+  it('ignores the bypass outside development builds and still enforces the gate', () => {
+    setDevBuild(false);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    expect(
+      evaluateAppGate({
+        config: { ...baseConfig, maintenanceMode: true, maintenanceMessage: 'Back soon' },
+        appVersion: '0.0.1',
+        bypass: true,
+      })
+    ).toEqual({ status: 'maintenance', message: 'Back soon' });
+
+    expect(
+      evaluateAppGate({
+        config: {
+          ...baseConfig,
+          minimumAppVersion: '2.0.0',
+          updateUrl: 'https://example.com/update',
+        },
+        appVersion: '1.0.0',
+        bypass: true,
+      })
+    ).toEqual({
+      status: 'force-update',
+      minimumAppVersion: '2.0.0',
+      updateUrl: 'https://example.com/update',
+    });
+
+    expect(warnSpy).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('checkAppGate', () => {
@@ -207,6 +256,28 @@ describe('checkAppGate', () => {
       })
     ).resolves.toEqual({ status: 'ok' });
     expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it('ignores the bypass outside development builds and evaluates fetched config', async () => {
+    setDevBuild(false);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const fetchFn = fetchReturning({
+      maintenanceMode: true,
+      maintenanceMessage: 'Back soon',
+      minimumAppVersion: '1.2.0',
+    });
+
+    await expect(
+      checkAppGate({
+        configUrl: 'https://config.example.com/app.json',
+        appVersion: '1.0.0',
+        bypass: true,
+        fetchFn,
+      })
+    ).resolves.toEqual({ status: 'maintenance', message: 'Back soon' });
+
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
   });
 
   it('evaluates the fetched config against the app version', async () => {
