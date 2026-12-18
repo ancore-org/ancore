@@ -102,4 +102,25 @@ describe('TransactionHistory', () => {
     expect(onTransactionClick).toHaveBeenCalledTimes(1);
     expect(onTransactionClick).toHaveBeenCalledWith(expect.objectContaining({ id: 'tx-1' }));
   });
+
+  it('announces loading with status semantics and busy state', () => {
+    render(<TransactionHistory transactions={[]} loading />);
+
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('Loading transactions');
+    expect(status).toHaveAttribute('aria-busy', 'true');
+  });
+
+  it('uses phrasing content inside item buttons and gives each item a readable name', () => {
+    render(<TransactionHistory transactions={baseTransactions} />);
+
+    const receivedButton = screen.getByRole('button', {
+      name: /received 45\.24 XLM.*confirmed/i,
+    });
+    const sentButton = screen.getByRole('button', { name: /sent 12\.50 USDC.*pending/i });
+
+    for (const button of [receivedButton, sentButton]) {
+      expect(button.querySelector('div, p')).toBeNull();
+    }
+  });
 });
