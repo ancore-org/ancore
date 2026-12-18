@@ -62,11 +62,10 @@ export const NETWORK_CONFIGS: Record<StellarNetwork, NetworkConfig> = {
  * Throws an Error if the network is unknown.
  */
 export function getNetworkConfig(network: StellarNetwork): NetworkConfig {
-  const config = NETWORK_CONFIGS[network];
-  if (!config) {
+  if (!Object.hasOwn(NETWORK_CONFIGS, network)) {
     throw new Error(`Unknown network: ${network}`);
   }
-  return config;
+  return NETWORK_CONFIGS[network];
 }
 
 /**
@@ -79,7 +78,17 @@ export function resolveNetworkEndpoint(
   overrideUrl?: string
 ): string {
   if (overrideUrl && overrideUrl.trim()) {
-    return overrideUrl.trim();
+    const trimmedUrl = overrideUrl.trim();
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(trimmedUrl);
+    } catch {
+      throw new Error(`Invalid network endpoint override URL: ${trimmedUrl}`);
+    }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      throw new Error(`Unsupported network endpoint override URL: ${trimmedUrl}`);
+    }
+    return trimmedUrl;
   }
   const config = getNetworkConfig(network);
   return service === 'horizon' ? config.horizonUrl : config.sorobanRpcUrl;
