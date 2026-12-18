@@ -1,5 +1,6 @@
 import express, { Express, Request, Response } from 'express';
 import { intentSchema, HIGH_VALUE_PAYMENT_THRESHOLD } from './schemas/intent';
+import { isAcceptableRecipient } from './schemas/recipient';
 import { requestLogger } from './middleware/request-logger';
 import { draftIntentRateLimiter } from './middleware/rate-limiter';
 import { requireApiKey } from './middleware/auth';
@@ -94,6 +95,12 @@ export function createApp(): Express {
       if (accountId.length > MAX_ACCOUNT_ID_LENGTH) {
         return res.status(400).json({
           error: `accountId exceeds maximum length limit of ${MAX_ACCOUNT_ID_LENGTH} characters`,
+        });
+      }
+
+      if (!isAcceptableRecipient(accountId)) {
+        return res.status(400).json({
+          error: 'Invalid accountId: must be a Stellar address (G...) or an @username handle',
         });
       }
 
