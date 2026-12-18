@@ -4,7 +4,7 @@ import {
   CONTENT_SCRIPT_SOURCE,
   WALLET_API_SOURCE,
 } from '@ancore/wallet-shared';
-import { sendExternalRequest, WalletApiError } from '../bridge';
+import { sendExternalRequest, WalletApiError, WalletTimeoutError } from '../bridge';
 
 describe('sendExternalRequest', () => {
   afterEach(() => {
@@ -64,7 +64,7 @@ describe('sendExternalRequest', () => {
     postMessage.mockRestore();
   });
 
-  it('rejects after the configured timeout', async () => {
+  it('rejects with WalletTimeoutError after the configured timeout', async () => {
     jest.useFakeTimers();
     jest.spyOn(window, 'postMessage').mockImplementation(() => {});
 
@@ -72,6 +72,36 @@ describe('sendExternalRequest', () => {
 
     jest.advanceTimersByTime(30_000);
 
-    await expect(promise).rejects.toThrow('Request timed out after 30000ms');
+    const err = await promise.catch((e) => e);
+    expect(err).toBeInstanceOf(WalletTimeoutError);
+    expect(err).toBeInstanceOf(WalletApiError);
+    expect(err.timeoutMs).toBe(30_000);
+    expect(err.message).toBe('Request timed out after 30000ms');
+  });
+
+  it('rejects with WalletApiError when background error mentions "timed out"', async () => {
+    const postMessage = jest.spyOn(window, 'postMessage').mockImplementation(() => {});
+
+    const promise = sendExternalRequest('getAddress');
+    const requestId = postMessage.mock.calls[0][0].requestId;
+
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        source: window,
+        data: {
+          type: ANCORE_WALLET_RESPONSE,
+          source: CONTENT_SCRIPT_SOURCE,
+          requestId,
+          ok: false,
+          error: 'relayer timed out',
+        },
+      })
+    );
+
+    const err = await promise.catch((e) => e);
+    expect(err).toBeInstanceOf(WalletApiError);
+    expect(err).not.toBeInstanceOf(WalletTimeoutError);
+    expect(err.message).toBe('relayer timed out');
+    postMessage.mockRestore();
   });
 });

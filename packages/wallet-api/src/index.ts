@@ -13,6 +13,7 @@ import {
   SessionKeyPolicyValidationError,
   WalletApiError,
   WalletNotInstalledError,
+  WalletTimeoutError,
 } from './bridge';
 
 /**
@@ -107,7 +108,7 @@ export async function getAddress(): Promise<GetAddressResult> {
       ownerPublicKey: result.ownerPublicKey,
     };
   } catch (error) {
-    if (error instanceof WalletApiError && error.message.includes('timed out')) {
+    if (error instanceof WalletTimeoutError) {
       throw new WalletNotInstalledError();
     }
     throw error;
@@ -140,7 +141,7 @@ export async function isConnected(): Promise<boolean> {
     );
     return result.connected;
   } catch (error) {
-    if (error instanceof WalletApiError && error.message.includes('timed out')) {
+    if (error instanceof WalletTimeoutError) {
       return false;
     }
     throw error;
@@ -360,4 +361,5 @@ export {
   type SessionKeyPolicyErrorCode,
   WalletApiError,
   WalletNotInstalledError,
+  WalletTimeoutError,
 } from './bridge';
