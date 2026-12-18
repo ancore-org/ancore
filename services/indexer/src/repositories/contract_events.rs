@@ -41,6 +41,51 @@ fn encode_cursor(timestamp: DateTime<Utc>, id: Uuid) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json)
 }
 
+/// Parse the timestamp stored in a keyset cursor as an RFC 3339 instant.
+///
+/// Binding a `DateTime<Utc>` lets sqlx send a `timestamptz` parameter. Binding
+/// the raw cursor string made Postgres compare `timestamptz` with `text`
+/// (error 42883), which surfaced as a 500 response (#1773).
+fn parse_cursor_timestamp(value: &str) -> Result<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(value)
+        .map(|dt| dt.with_timezone(&Utc))
+        .map_err(|_| ApiError::InvalidCursor("Invalid timestamp in cursor".to_string()))
+}
+
+#[cfg(test)]
+mod cursor_timestamp_tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn parses_rfc3339_cursor_timestamp() {
+        let parsed = parse_cursor_timestamp("2024-01-15T10:30:00Z").expect("valid timestamp");
+        assert_eq!(
+            parsed,
+            Utc.with_ymd_and_hms(2024, 1, 15, 10, 30, 0).unwrap()
+        );
+    }
+
+    #[test]
+    fn parses_offset_timestamps_in_utc() {
+        let parsed =
+            parse_cursor_timestamp("2024-01-15T12:30:00.500+02:00").expect("valid timestamp");
+        assert_eq!(
+            parsed,
+            Utc.with_ymd_and_hms(2024, 1, 15, 10, 30, 0).unwrap()
+                + chrono::Duration::milliseconds(500)
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_cursor_timestamps() {
+        assert!(matches!(
+            parse_cursor_timestamp("not-a-timestamp"),
+            Err(ApiError::InvalidCursor(_))
+        ));
+    }
+}
+
 /// Decode cursor to extract timestamp and id.
 fn decode_cursor(cursor: &str) -> Result<DecodedCursor> {
     let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -124,7 +169,7 @@ pub async fn get_contract_events(
 
     if let Some(ref decoded) = decoded_after {
         query.push(" AND (timestamp, id) < (");
-        query.push_bind(decoded.t.clone());
+        query.push_bind(parse_cursor_timestamp(&decoded.t)?);
         query.push(", ");
         query.push_bind(
             Uuid::parse_str(&decoded.i)
@@ -133,7 +178,7 @@ pub async fn get_contract_events(
         query.push(")");
     } else if let Some(ref decoded) = decoded_before {
         query.push(" AND (timestamp, id) > (");
-        query.push_bind(decoded.t.clone());
+        query.push_bind(parse_cursor_timestamp(&decoded.t)?);
         query.push(", ");
         query.push_bind(
             Uuid::parse_str(&decoded.i)
