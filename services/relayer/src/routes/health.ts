@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import type { Pool } from 'pg';
+import { rootLogger } from '../logging';
 import type { RelayServiceContract } from '../types';
 
 export interface DatabaseHealthStatus {
@@ -43,10 +44,14 @@ export function createHealthHandler(relayService: RelayServiceContract, dbPool?:
           latencyMs: Date.now() - start,
         };
       } catch (err: any) {
+        rootLogger.error(
+          { error: err?.message || String(err), stack: err?.stack },
+          'Database health check failed'
+        );
         databaseStatus = {
           status: 'unhealthy',
           latencyMs: Date.now() - start,
-          message: err?.message || 'Database query failed',
+          message: 'database unreachable',
         };
       }
     }
