@@ -49,7 +49,7 @@ export interface SessionKey {
 }
 
 export const SessionKeySchema = z.object({
-  publicKey: z.string().regex(/^G[A-Z0-9]{55}$/),
+  publicKey: z.string().regex(/^G[A-Z2-7]{55}$/),
   permissions: z.array(z.nativeEnum(SessionPermission)),
   expiresAt: z.number().int().positive(),
   label: z.string().optional(),
