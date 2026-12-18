@@ -9,6 +9,7 @@ import { enforceNoAutonomousExecution } from './guardrail';
 import { redactSecrets } from './logging/redact-secrets';
 import { log } from './logging/logger';
 import type { DraftIntentResponse } from './types';
+import { RecipientResolutionError } from './recipients';
 
 const MAX_PROMPT_LENGTH = 2000;
 const MAX_ACCOUNT_ID_LENGTH = 128;
@@ -134,7 +135,7 @@ export function createApp(): Express {
         // A recipient we cannot validate or resolve is a question for the user,
         // not a server fault — covers a missing/malformed destination and an
         // unresolvable @handle on either intent type (#1210).
-        if (/destination|recipient/i.test(message)) {
+        if (err instanceof RecipientResolutionError) {
           return res.status(400).json({
             error: 'Needs clarification',
             message:
