@@ -131,6 +131,7 @@ export const loadMobileWalletEnvironment = (
 export const loadMobileWalletEnvironmentFromEnv = (): MobileWalletEnvironment => {
   const source: MobileWalletEnvSource = {
     ANCORE_ACCOUNT_CONTRACT_ID: process.env.ANCORE_ACCOUNT_CONTRACT_ID,
+    ANCORE_MOBILE_ENV: process.env.ANCORE_MOBILE_ENV,
     ANCORE_MOBILE_NETWORK: process.env.ANCORE_MOBILE_NETWORK,
     ANCORE_MOBILE_RPC_URL: process.env.ANCORE_MOBILE_RPC_URL,
     ANCORE_MOBILE_NETWORK_PASSPHRASE: process.env.ANCORE_MOBILE_NETWORK_PASSPHRASE,
