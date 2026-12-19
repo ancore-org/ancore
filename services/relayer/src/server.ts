@@ -77,8 +77,10 @@ const relayRequestSchema = z.object({
     .object({
       policy: TransferPolicySchema,
       amount: z.number(),
-      todayTotal: z.number(),
-      stepUpConfirmed: z.boolean().optional(),
+      // Server-issued, server-verified step-up confirmation token. Clients can
+      // no longer assert `stepUpConfirmed: true`; the daily total is likewise
+      // computed server-side from executed-transfer history.
+      stepUpToken: z.string().min(1).optional(),
     })
     .optional(),
 });

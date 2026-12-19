@@ -52,7 +52,10 @@ guidance. The following table is the complete contract error catalogue.
 | 16 | `ArithmeticOverflow` | A checked arithmetic operation exceeded the supported integer range. | Reduce the value or split the operation into safe amounts. |
 | 17 | `ExceededSpendLimit` | A call exceeds the per-call or cumulative session-key spend limit. | Request a larger limit or wait for the spend window to reset. |
 | 18 | `InvalidSpendPolicy` | Spend limits or their window are inconsistent or invalid. | Supply positive, compatible limits and a valid window configuration. |
-| 19 | `InvalidThreshold` | Owner threshold is zero, exceeds the owner count, or owner configuration is invalid. | Provide unique owners and a threshold between 1 and the owner count. |
+| 19 | `InvalidThreshold` | Owner threshold is zero or exceeds the owner count. | Provide a threshold between 1 and the owner count. |
+| 20 | `OwnerAlreadyExists` | `add_owner()` was called with an address that is already an owner. | Use a different address or skip adding an existing owner. |
+| 21 | `OwnerNotFound` | `remove_owner()` was called with an address that is not an owner. | Pass the address of an existing owner. |
+| 22 | `LastOwner` | `remove_owner()` would remove the final remaining owner. | Add another owner before removing the last one. |
 
 ---
 
