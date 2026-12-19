@@ -125,7 +125,7 @@ pub async fn get_contract_events(
     if let Some(ref decoded) = decoded_after {
         query.push(" AND (timestamp, id) < (");
         query.push_bind(decoded.t.clone());
-        query.push(", ");
+        query.push("::timestamptz, ");
         query.push_bind(
             Uuid::parse_str(&decoded.i)
                 .map_err(|_| ApiError::InvalidCursor("Invalid UUID in cursor".to_string()))?,
@@ -134,7 +134,7 @@ pub async fn get_contract_events(
     } else if let Some(ref decoded) = decoded_before {
         query.push(" AND (timestamp, id) > (");
         query.push_bind(decoded.t.clone());
-        query.push(", ");
+        query.push("::timestamptz, ");
         query.push_bind(
             Uuid::parse_str(&decoded.i)
                 .map_err(|_| ApiError::InvalidCursor("Invalid UUID in cursor".to_string()))?,

@@ -345,7 +345,7 @@ pub async fn get_account_activity(
     if let Some(ref decoded) = decoded_after {
         query.push(" AND (created_at, id) < (");
         query.push_bind(decoded.t.clone());
-        query.push(", ");
+        query.push("::timestamptz, ");
         query.push_bind(
             Uuid::parse_str(&decoded.i)
                 .map_err(|_| ApiError::InvalidCursor("Invalid UUID in cursor".to_string()))?,
@@ -354,7 +354,7 @@ pub async fn get_account_activity(
     } else if let Some(ref decoded) = decoded_before {
         query.push(" AND (created_at, id) > (");
         query.push_bind(decoded.t.clone());
-        query.push(", ");
+        query.push("::timestamptz, ");
         query.push_bind(
             Uuid::parse_str(&decoded.i)
                 .map_err(|_| ApiError::InvalidCursor("Invalid UUID in cursor".to_string()))?,
@@ -402,12 +402,19 @@ pub async fn get_account_activity(
         query.push_bind(to_date);
     }
 
-    // Order by and limit
-    query.push(" ORDER BY created_at DESC, id DESC LIMIT ");
+    // Order by and limit. For the `before` direction we query ascending so that
+    // the rows immediately preceding the cursor are selected, then reverse the
+    // page back into the canonical DESC order.
+    let is_before = decoded_before.is_some();
+    if is_before {
+        query.push(" ORDER BY created_at ASC, id ASC LIMIT ");
+    } else {
+        query.push(" ORDER BY created_at DESC, id DESC LIMIT ");
+    }
     query.push(effective_limit + 1); // Fetch one extra to detect next page
 
     // Build and execute query — parameters are already bound via push_bind above.
-    let rows = query.build().fetch_all(db).await?;
+    let mut rows = query.build().fetch_all(db).await?;
 
     // Determine if there's a next page
     let has_next_page = rows.len() > effective_limit as usize;
@@ -428,14 +435,15 @@ pub async fn get_account_activity(
         metadata: row.get("metadata"),
     };
 
-    let items: Vec<ActivityRecord> = if has_next_page {
-        rows[..effective_limit as usize]
-            .iter()
-            .map(map_row)
-            .collect()
-    } else {
-        rows.iter().map(map_row).collect()
-    };
+    if has_next_page {
+        rows.truncate(effective_limit as usize);
+    }
+
+    let mut items: Vec<ActivityRecord> = rows.iter().map(map_row).collect();
+
+    if is_before {
+        items.reverse();
+    }
 
     // Generate cursors
     let next_cursor = has_next_page
@@ -446,14 +454,9 @@ pub async fn get_account_activity(
         })
         .flatten();
 
-    let prev_cursor = decoded_after
-        .is_some()
-        .then(|| {
-            items
-                .first()
-                .map(|item| encode_cursor(item.created_at, item.id))
-        })
-        .flatten();
+    let prev_cursor = items
+        .first()
+        .map(|item| encode_cursor(item.created_at, item.id));
 
     let has_previous_page = prev_cursor.is_some();
 
