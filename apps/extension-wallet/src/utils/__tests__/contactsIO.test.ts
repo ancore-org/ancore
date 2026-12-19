@@ -141,7 +141,7 @@ describe('contactsIO (#1453, #1455)', () => {
       expect(contacts.find((c) => c.alias === 'Alice')?.isFavorite).toBe(true);
     });
 
-    it('updates existing contacts when alias matches and attributes changed in merge mode', () => {
+    it('reports a conflict and keeps the stored address when alias matches with a different address in merge mode', () => {
       useContactsStore.getState().addContact({
         alias: 'Alice',
         address: ADDR_1,
@@ -153,8 +153,28 @@ describe('contactsIO (#1453, #1455)', () => {
       });
 
       const stats = importContacts(input, { mode: 'merge' });
-      expect(stats.updated).toBe(1);
+      expect(stats.updated).toBe(0);
       expect(stats.imported).toBe(0);
+      expect(stats.conflicts).toBe(1);
+
+      const alice = useContactsStore.getState().contacts.find((c) => c.alias === 'Alice');
+      expect(alice?.address).toBe(ADDR_1);
+      expect(alice?.isFavorite).toBe(false);
+    });
+
+    it('overwrites the stored address for a matching alias in replace mode', () => {
+      useContactsStore.getState().addContact({
+        alias: 'Alice',
+        address: ADDR_1,
+        isFavorite: false,
+      });
+
+      const input = JSON.stringify({
+        contacts: [{ alias: 'Alice', address: ADDR_3, isFavorite: true }],
+      });
+
+      const stats = importContacts(input, { mode: 'replace' });
+      expect(stats.imported).toBe(1);
 
       const alice = useContactsStore.getState().contacts.find((c) => c.alias === 'Alice');
       expect(alice?.address).toBe(ADDR_3);

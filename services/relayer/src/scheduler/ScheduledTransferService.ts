@@ -34,7 +34,8 @@ export class ScheduledTransferService {
   ) {}
 
   async create(input: CreateScheduledTransferInput, callerId: string): Promise<ScheduledTransfer> {
-    return this.store.create(input, callerId);
+    const transferPolicy = input.transferPolicy;
+    return this.store.create({ ...input, transferPolicy }, callerId);
   }
 
   async list(accountAddress: string, callerId: string): Promise<ScheduledTransfer[]> {
@@ -125,6 +126,7 @@ export class ScheduledTransferService {
       parameters: transfer.relayPayload.parameters,
       signature: transfer.relayPayload.signature,
       nonce,
+      transferPolicy: transfer.transferPolicy,
     };
 
     const response = await this.relayService.executeRelay(
@@ -132,6 +134,32 @@ export class ScheduledTransferService {
       nonce === approvedNonce ? undefined : { signedNonce: approvedNonce }
     );
     const executedAt = now.toISOString();
+
+    const policyDenied =
+      response.error?.code === 'POLICY_DENIED' ||
+      response.error?.code === 'STEP_UP_REQUIRED' ||
+      Boolean((response as { requiresStepUp?: boolean }).requiresStepUp);
+
+    if (policyDenied) {
+      const log: ScheduledTransferExecutionLog = {
+        id: randomUUID(),
+        scheduledTransferId: transfer.id,
+        executedAt,
+        outcome: 'denied',
+        transactionId: response.transactionId,
+        error: response.error?.message ?? 'Policy denied',
+      };
+
+      await this.store.appendExecution(log);
+      await this.store.updateAfterExecution(transfer.id, {
+        status: 'paused',
+        nextRunAt: transfer.nextRunAt,
+        lastExecutionAt: executedAt,
+        consecutiveFailures: transfer.consecutiveFailures,
+        failureReason: response.error?.message ?? 'Policy denied',
+      });
+      return;
+    }
 
     const log: ScheduledTransferExecutionLog = {
       id: randomUUID(),

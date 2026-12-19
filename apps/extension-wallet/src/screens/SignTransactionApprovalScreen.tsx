@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useHardwareWalletStore } from '@/stores/hardware-wallet';
 import { ShieldCheck, X } from 'lucide-react';
 import {
-  sanitizeString,
+  sanitizeText,
   sanitizeOrigin,
   sanitizeContractId,
   sanitizeMethodName,
@@ -47,11 +47,11 @@ export function SignTransactionApprovalScreen({
   requestType = 'sign-transaction',
 }: SignTransactionApprovalScreenProps) {
   const rawRequestId = useRequestId(propRequestId);
-  const requestId = rawRequestId ? sanitizeString(rawRequestId, 64) : null;
-  const safeTitle = sanitizeString(title, 80);
-  const safeSubtitle = sanitizeString(subtitle, 120);
-  const safeDescription = sanitizeString(description, 300);
-  const safeDAppName = dAppName ? sanitizeString(dAppName, 80) : undefined;
+  const requestId = rawRequestId ? sanitizeText(rawRequestId, 64) : null;
+  const safeTitle = sanitizeText(title, 80);
+  const safeSubtitle = sanitizeText(subtitle, 120);
+  const safeDescription = sanitizeText(description, 300);
+  const safeDAppName = dAppName ? sanitizeText(dAppName, 80) : undefined;
   const safeOrigin = origin ? sanitizeOrigin(origin) : undefined;
   const safeContractId = contractId ? sanitizeContractId(contractId) : undefined;
   const safeMethodName = methodName ? sanitizeMethodName(methodName) : undefined;
