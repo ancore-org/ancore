@@ -38,6 +38,9 @@ function rowToTransfer(row: Record<string, unknown>): ScheduledTransfer {
     note: row.note as string | undefined,
     userApprovedAt: (row.user_approved_at as Date).toISOString(),
     relayPayload: row.relay_payload as ScheduledTransfer['relayPayload'],
+    transferPolicy: row.transfer_policy
+      ? (row.transfer_policy as ScheduledTransfer['transferPolicy'])
+      : undefined,
     consecutiveFailures: row.consecutive_failures as number,
     createdAt: (row.created_at as Date).toISOString(),
     updatedAt: (row.updated_at as Date).toISOString(),
@@ -71,8 +74,8 @@ export class PgScheduledTransferStore {
     const result = await this.pool.query<Record<string, unknown>>(
       `INSERT INTO scheduled_transfers
          (account_id, caller_id, to_address, amount, asset, frequency,
-          start_at, next_run_at, end_at, note, relay_payload, user_approved_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+          start_at, next_run_at, end_at, note, relay_payload, transfer_policy, user_approved_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
        RETURNING *`,
       [
         input.accountAddress,
@@ -86,6 +89,7 @@ export class PgScheduledTransferStore {
         input.endAt ? new Date(input.endAt) : null,
         input.note ?? null,
         JSON.stringify(input.relayPayload),
+        input.transferPolicy ? JSON.stringify(input.transferPolicy) : null,
         now,
       ]
     );
