@@ -93,7 +93,7 @@ jobs:
         run: node scripts/check-audit-allowlist.js
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.120.0
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo-audit
         uses: actions/cache@v6
@@ -334,7 +334,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@1.120.0
+      - uses: dtolnay/rust-toolchain@stable
 
       - name: Ensure Cargo cache directories exist
         run: |
@@ -432,7 +432,7 @@ jobs:
       - name: Lint indexer migrations
         run: pnpm indexer:lint-migrations
 
-      - uses: dtolnay/rust-toolchain@1.120.0
+      - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
 
