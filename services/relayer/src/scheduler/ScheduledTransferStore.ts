@@ -35,6 +35,7 @@ export class ScheduledTransferStore {
       note: input.note,
       userApprovedAt: now,
       relayPayload: input.relayPayload,
+      transferPolicy: input.transferPolicy,
       consecutiveFailures: 0,
       createdAt: now,
       updatedAt: now,
