@@ -77,6 +77,11 @@ pub fn record_lag(lag_blocks: i64, lag_seconds: i64) {
     gauge!("indexer_lag_seconds").set(lag_seconds as f64);
 }
 
+/// Record how far the ingest cursor is behind the chain head, in ledgers.
+pub fn record_ingest_lag(lag_ledgers: i64) {
+    gauge!("indexer_ingest_lag_ledgers").set(lag_ledgers as f64);
+}
+
 /// Record ingest worker metrics for Prometheus export.
 ///
 /// Records throughput histogram and lag gauge from ingest worker operations.
@@ -86,7 +91,7 @@ pub fn record_ingest_metrics(
     batch_duration_seconds: f64,
 ) {
     histogram!("indexer_ingest_records_per_second").record(records_per_second);
-    gauge!("indexer_ingest_lag_ledgers").set(lag_ledgers as f64);
+    record_ingest_lag(lag_ledgers);
     histogram!("indexer_ingest_batch_duration_seconds").record(batch_duration_seconds);
 }
 
