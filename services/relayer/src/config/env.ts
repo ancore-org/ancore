@@ -16,8 +16,8 @@ import { z } from 'zod';
  * Mirrors the pattern adopted by the web-dashboard in `apps/web-dashboard/src/lib/env.ts`.
  *
  * NOTE: `OTEL_*` variables are intentionally NOT covered here. They are owned by
- * the OpenTelemetry SDK and are read in `src/tracing.ts`, which must execute
- * before any other relayer module is imported.
+ * the OpenTelemetry SDK and are read in `src/tracing.ts` when `initTracing()`
+ * runs during server startup.
  */
 
 // ── Defaults ─────────────────────────────────────────────────────────────────
