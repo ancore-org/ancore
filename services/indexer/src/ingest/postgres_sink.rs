@@ -22,6 +22,10 @@ use crate::repositories::contract_events::insert_contract_event;
 use crate::schema::canonical::CanonicalEvent;
 use crate::schema::contract_event::InsertContractEvent;
 
+fn activity_metadata() -> Option<serde_json::Value> {
+    Some(serde_json::json!({ "status": "confirmed" }))
+}
+
 /// Persists canonical events to the `contract_events` and `account_activity`
 /// Postgres tables.
 pub struct PostgresEventSink {
@@ -80,7 +84,7 @@ impl EventSink for PostgresEventSink {
                     tx_hash: event.tx_hash.clone(),
                     ledger_seq: i64::from(event.ledger_seq),
                     created_at: event.occurred_at,
-                    metadata: None,
+                    metadata: activity_metadata(),
                 },
             )
             .await
@@ -129,6 +133,14 @@ mod tests {
         // integration tests, so scope deletes to this test's tx_hash prefix
         // via a marker instead of truncating shared state.
         pool
+    }
+
+    #[test]
+    fn ingested_activity_metadata_records_confirmed_status() {
+        assert_eq!(
+            activity_metadata(),
+            Some(serde_json::json!({ "status": "confirmed" }))
+        );
     }
 
     fn make_event(tx_hash: &str, ledger_seq: u32) -> CanonicalEvent {
