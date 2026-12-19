@@ -64,7 +64,19 @@ jobs:
 
       - name: Download actionlint
         id: get_actionlint
-        run: bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+        env:
+          ACTIONLINT_VERSION: '1.7.12'
+          ACTIONLINT_SHA256: '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8'
+        run: |
+          set -euo pipefail
+          ARCHIVE="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          URL="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${ARCHIVE}"
+          TMP_DIR="$(mktemp -d)"
+          curl -fsSL "$URL" -o "${TMP_DIR}/${ARCHIVE}"
+          echo "${ACTIONLINT_SHA256}  ${TMP_DIR}/${ARCHIVE}" | sha256sum -c -
+          tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}" actionlint
+          chmod +x "${TMP_DIR}/actionlint"
+          echo "executable=${TMP_DIR}/actionlint" >> "$GITHUB_OUTPUT"
         shell: bash
 
       - name: Check workflow files
