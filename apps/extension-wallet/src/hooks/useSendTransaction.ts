@@ -174,7 +174,8 @@ export function validateRecipientAddress(value: string): string | undefined {
 export function validateAmount(
   value: string,
   balance: number,
-  assetDecimals: number = 7
+  assetDecimals: number = 7,
+  assetCode: string = 'XLM'
 ): string | undefined {
   const parsed = amountSchema.safeParse(value);
 
@@ -191,6 +192,20 @@ export function validateAmount(
 
   if (numeric > balance) {
     return 'Insufficient balance';
+  }
+
+  if (assetCode === 'XLM') {
+    const spendable = computeMaxSendable({
+      balance,
+      fee: DEFAULT_SEND_FEE,
+      reserve: BASE_SEND_RESERVE,
+      asset: 'XLM',
+      assetDecimals,
+    });
+
+    if (numeric > spendable) {
+      return 'Amount leaves less than the minimum reserve';
+    }
   }
 
   return undefined;
@@ -271,7 +286,7 @@ export function useSendTransaction(options: UseSendTransactionOptions = {}) {
       const nextErrors: ValidationErrors = {
         to: validateRecipientAddress(values.to),
         handle: undefined,
-        amount: validateAmount(values.amount, balance, assetDecimals),
+        amount: validateAmount(values.amount, balance, assetDecimals, assetCode),
         note: values.note ? validateTransferNote(values.note) : undefined,
       };
 
