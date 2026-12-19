@@ -1,9 +1,9 @@
 name: Rollback Drill
 
 on:
-  # Scheduled: every two weeks on Monday at 09:00 UTC
+  # Scheduled: twice monthly on the 1st and 15th at 09:00 UTC
   schedule:
-    - cron: '0 9 * * 1/14'
+    - cron: '0 9 1,15 * *'
   # Manual trigger for ad-hoc drills or pre-release verification
   workflow_dispatch:
     inputs:
