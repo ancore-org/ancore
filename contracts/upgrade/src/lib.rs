@@ -595,6 +595,8 @@ impl UpgradeGovernor {
 
 #[cfg(test)]
 mod test {
+    use soroban_sdk::IntoVal;
+
     use super::*;
     use soroban_sdk::{
         testutils::{Address as _, Events, Ledger},
@@ -647,19 +649,17 @@ mod test {
 
         assert_eq!(proposal_id, 1);
 
-        let events_list = env.events().all();
-        assert!(events_list.len() >= 2); // initialized + proposed
-        let (_contract, topics, data) = events_list.get_unchecked(1).clone();
-        assert_eq!(topics.len(), 1);
-
-        let topic_symbol: soroban_sdk::Symbol =
-            soroban_sdk::FromVal::from_val(&env, &topics.get_unchecked(0));
-        assert_eq!(topic_symbol, events::proposed(&env));
-
-        let data_tuple: (u32, BytesN<32>, u64) = soroban_sdk::FromVal::from_val(&env, &data);
-        assert_eq!(data_tuple.0, proposal_id);
-        assert_eq!(data_tuple.1, wasm_hash);
-        assert_eq!(data_tuple.2, 1010u64); // 1000 + 10
+        assert_eq!(
+            env.events().all(),
+            soroban_sdk::vec![
+                &env,
+                (
+                    contract_id.clone(),
+                    soroban_sdk::vec![&env, events::proposed(&env).into_val(&env)],
+                    (proposal_id, wasm_hash.clone(), 1010u64).into_val(&env),
+                ),
+            ]
+        );
     }
 
     #[test]
@@ -701,16 +701,23 @@ mod test {
 
         client.cancel_upgrade(&proposal_id);
 
+        let events_all = env.events().all();
+        let events_list = events_all.events();
+        assert!(events_list.iter().any(|event| {
+            use soroban_sdk::TryFromVal;
+
+            if let soroban_sdk::xdr::ContractEventBody::V0(body) = &event.body {
+                body.topics.len() == 1
+                    && soroban_sdk::Symbol::try_from_val(&env, &body.topics[0])
+                        == Ok(events::cancelled(&env))
+            } else {
+                false
+            }
+        }));
+
         let proposal = client.get_proposal(&proposal_id).unwrap();
         assert!(proposal.cancelled);
         assert!(!proposal.executed);
-
-        let events_list = env.events().all();
-        assert!(events_list.len() >= 3); // initialized, proposed, cancelled
-        let (_contract, topics, _data) = events_list.get_unchecked(2).clone();
-        let topic_symbol: soroban_sdk::Symbol =
-            soroban_sdk::FromVal::from_val(&env, &topics.get_unchecked(0));
-        assert_eq!(topic_symbol, events::cancelled(&env));
     }
 
     #[test]
