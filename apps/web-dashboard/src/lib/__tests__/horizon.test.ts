@@ -45,10 +45,30 @@ describe('horizon client', () => {
         ok: false,
         status: 404,
         statusText: 'Not Found',
+        json: async () => ({
+          status: 404,
+          title: 'Resource Missing',
+          type: 'https://stellar.org/horizon-errors/not_found',
+        }),
       } as Response);
 
       await expect(fetchAccountBalance(mockPublicKey)).rejects.toThrow(
         `Account not found: ${mockPublicKey}`
+      );
+    });
+
+    it('throws a Horizon error for a non-Horizon 404 response', async () => {
+      vi.mocked(fetch).mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        statusText: 'Not Found',
+        json: async () => {
+          throw new SyntaxError('Unexpected token <');
+        },
+      } as Response);
+
+      await expect(fetchAccountBalance(mockPublicKey)).rejects.toThrow(
+        'Horizon error: 404 Not Found'
       );
     });
 
@@ -116,11 +136,27 @@ describe('horizon client', () => {
         ok: false,
         status: 404,
         statusText: 'Not Found',
+        json: async () => ({
+          status: 404,
+          title: 'Resource Missing',
+          type: 'https://stellar.org/horizon-errors/not_found',
+        }),
       } as Response);
 
       await expect(fetchAccountData(mockPublicKey)).rejects.toThrow(
         `Account not found: ${mockPublicKey}`
       );
+    });
+
+    it('reports a 404 from a wrong host as a Horizon error', async () => {
+      vi.mocked(fetch).mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        statusText: 'Not Found',
+        json: async () => ({ status: 404, title: 'Page Not Found' }),
+      } as Response);
+
+      await expect(fetchAccountData(mockPublicKey)).rejects.toThrow('Horizon error: 404 Not Found');
     });
 
     it('throws "Horizon error" on non-200 error (e.g. 500)', async () => {

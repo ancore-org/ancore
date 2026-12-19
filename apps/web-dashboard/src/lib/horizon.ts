@@ -10,6 +10,36 @@ import { env } from './env';
 
 const HORIZON_URL = env.VITE_HORIZON_URL;
 
+/** Thrown when Horizon itself reports that the account does not exist. */
+export class AccountNotFoundError extends Error {
+  constructor(publicKey: string) {
+    super(`Account not found: ${publicKey}`);
+    this.name = 'AccountNotFoundError';
+  }
+}
+
+async function isHorizonAccountNotFound(res: Response): Promise<boolean> {
+  if (res.status !== 404) return false;
+
+  try {
+    const body = (await res.json()) as { status?: number; title?: string; type?: string } | null;
+    if (!body || typeof body !== 'object' || body.status !== 404) return false;
+    return (
+      body.title === 'Resource Missing' ||
+      (typeof body.type === 'string' && body.type.includes('horizon-errors/not_found'))
+    );
+  } catch {
+    return false;
+  }
+}
+
+async function throwHorizonError(res: Response, publicKey: string): Promise<never> {
+  if (await isHorizonAccountNotFound(res)) {
+    throw new AccountNotFoundError(publicKey);
+  }
+  throw new Error(`Horizon error: ${res.status} ${res.statusText}`);
+}
+
 export interface HorizonAccountData {
   id: string;
   account_id: string;
@@ -38,10 +68,7 @@ export async function fetchAccountBalance(publicKey: string): Promise<number> {
 
   const res = await fetch(url);
   if (!res.ok) {
-    if (res.status === 404) {
-      throw new Error(`Account not found: ${publicKey}`);
-    }
-    throw new Error(`Horizon error: ${res.status} ${res.statusText}`);
+    await throwHorizonError(res, publicKey);
   }
 
   const data = (await res.json()) as HorizonAccountData;
@@ -66,10 +93,7 @@ export async function fetchAccountData(publicKey: string): Promise<HorizonAccoun
 
   const res = await fetch(url);
   if (!res.ok) {
-    if (res.status === 404) {
-      throw new Error(`Account not found: ${publicKey}`);
-    }
-    throw new Error(`Horizon error: ${res.status} ${res.statusText}`);
+    await throwHorizonError(res, publicKey);
   }
 
   return (await res.json()) as HorizonAccountData;

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { AccountData, Transaction } from '../types/dashboard';
-import { fetchAccountData } from '../lib/horizon';
+import { AccountNotFoundError, fetchAccountData } from '../lib/horizon';
 
 export interface UseAccountDataReturn {
   account: AccountData | null;
@@ -34,10 +34,7 @@ export function useAccountData(address: string): UseAccountDataReturn {
       });
       setTransactions([]);
     } catch (err) {
-      if (
-        err instanceof Error &&
-        (err.message.includes('Account not found') || err.message.includes('404'))
-      ) {
+      if (err instanceof AccountNotFoundError) {
         setAccount({
           address,
           balance: 0,

@@ -77,6 +77,33 @@ describe('useAccountData', () => {
     expect(result.current.error).toBeNull();
   });
 
+  it('reports a non-Horizon 404 as an error instead of an unfunded account', async () => {
+    (global.fetch as any).mockResolvedValue(
+      new Response(JSON.stringify({ status: 404, title: 'Page Not Found' }), {
+        status: 404,
+        statusText: 'Not Found',
+      })
+    );
+
+    const { result } = renderHook(() => useAccountData(mockAddress));
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.account).toBeNull();
+    expect(result.current.error?.message).toContain('Horizon error: 404');
+  });
+
+  it('does not treat an unrelated error message containing 404 as unfunded', async () => {
+    (global.fetch as any).mockRejectedValue(new Error('proxy 404 from wrong host'));
+
+    const { result } = renderHook(() => useAccountData(mockAddress));
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.account).toBeNull();
+    expect(result.current.error?.message).toBe('proxy 404 from wrong host');
+  });
+
   it('handles network or Horizon server error', async () => {
     (global.fetch as any).mockResolvedValue(
       new Response('Internal Error', {
