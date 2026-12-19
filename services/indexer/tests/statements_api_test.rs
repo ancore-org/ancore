@@ -62,7 +62,7 @@ async fn statement_rows_integration() {
         .unwrap();
     invalidate_account_response_cache();
     let app = Router::new()
-        .route("/api/v1/accounts/:account_id/statements/rows", axum::routing::get(statements::rows_handler))
+        .route("/api/v1/accounts/{account_id}/statements/rows", axum::routing::get(statements::rows_handler))
         .with_state(pool.clone());
 
     let (status, body) = request(&app, "invalid", RANGE).await;
