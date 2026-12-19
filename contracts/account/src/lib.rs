@@ -73,6 +73,12 @@ pub enum ContractError {
     InvalidSpendPolicy = 18,
     /// Invalid threshold or owner configuration
     InvalidThreshold = 19,
+    /// Owner being added is already registered
+    OwnerAlreadyExists = 20,
+    /// Owner being removed or updated is not registered
+    OwnerNotFound = 21,
+    /// Removing this owner would leave the account without any owners
+    LastOwner = 22,
 }
 
 /// Event topic naming convention
@@ -813,7 +819,7 @@ impl AncoreAccount {
         Self::require_multi_owner_quorum(&env, &owners, threshold, &signers)?;
 
         if owners.contains(new_owner.clone()) {
-            return Err(ContractError::InvalidThreshold);
+            return Err(ContractError::OwnerAlreadyExists);
         }
 
         owners.push_back(new_owner.clone());
@@ -852,10 +858,10 @@ impl AncoreAccount {
         Self::require_multi_owner_quorum(&env, &owners, threshold, &signers)?;
 
         if !owners.contains(owner_to_remove.clone()) {
-            return Err(ContractError::InvalidThreshold);
+            return Err(ContractError::OwnerNotFound);
         }
         if owners.len() <= 1 {
-            return Err(ContractError::InvalidThreshold);
+            return Err(ContractError::LastOwner);
         }
 
         let mut updated = Vec::new(&env);
@@ -2924,6 +2930,40 @@ mod test {
 
         client.remove_owner(&signers, &owner2);
         assert_eq!(client.get_owners().len(), 2);
+    }
+
+    #[test]
+    fn test_owner_management_returns_specific_errors() {
+        let env = Env::default();
+        let contract_id = env.register_contract(None, AncoreAccount);
+        let client = AncoreAccountClient::new(&env, &contract_id);
+
+        let owner = Address::generate(&env);
+        init(&env, &client, &owner);
+        env.mock_all_auths();
+
+        let owner2 = Address::generate(&env);
+        let mut owners = Vec::new(&env);
+        owners.push_back(owner.clone());
+        owners.push_back(owner2.clone());
+        client.initialize_multi_owner(&owners, &1);
+
+        let mut signers = Vec::new(&env);
+        signers.push_back(owner.clone());
+
+        let duplicate = client.try_add_owner(&signers, &owner2);
+        assert!(matches!(
+            duplicate,
+            Err(Ok(ContractError::OwnerAlreadyExists))
+        ));
+
+        let unknown = Address::generate(&env);
+        let missing = client.try_remove_owner(&signers, &unknown);
+        assert!(matches!(missing, Err(Ok(ContractError::OwnerNotFound))));
+
+        client.remove_owner(&signers, &owner2);
+        let last = client.try_remove_owner(&signers, &owner);
+        assert!(matches!(last, Err(Ok(ContractError::LastOwner))));
     }
 
     #[test]
