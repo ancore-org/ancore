@@ -22,6 +22,50 @@ use crate::repositories::contract_events::insert_contract_event;
 use crate::schema::canonical::CanonicalEvent;
 use crate::schema::contract_event::InsertContractEvent;
 
+/// Normalises a raw asset string for storage in `account_activity`.
+///
+/// The canonical schema uses `"native"` for XLM and `"CODE:ISSUER"` for
+/// issued assets. Statements expect the code and issuer separately, so we
+/// map `"native"` to `"XLM"` and split `"CODE:ISSUER"` into its parts.
+/// Returns `(asset_code, asset_issuer)`.
+fn normalise_asset(raw: &str) -> (String, Option<String>) {
+    if raw.eq_ignore_ascii_case("native") {
+        return ("XLM".to_string(), None);
+    }
+    match raw.split_once(':') {
+        Some((code, issuer)) if !code.is_empty() && !issuer.is_empty() => {
+            (code.to_string(), Some(issuer.to_string()))
+        }
+        _ => (raw.to_string(), None),
+    }
+}
+
+/// Builds the `account_activity.metadata` JSON for an ingested event.
+///
+/// Every event persisted by the sink has been accepted into the indexer, so
+/// its status is `"confirmed"`. A memo is only included when the source
+/// event actually carries one — we never fabricate a value.
+fn build_metadata(event: &CanonicalEvent) -> serde_json::Value {
+    let mut metadata = serde_json::Map::new();
+    metadata.insert(
+        "status".to_string(),
+        serde_json::Value::String("confirmed".to_string()),
+    );
+    if let Some(memo) = event
+        .raw
+        .data
+        .get("memo")
+        .and_then(|v| v.as_str())
+        .filter(|m| !m.is_empty())
+    {
+        metadata.insert(
+            "memo".to_string(),
+            serde_json::Value::String(memo.to_string()),
+        );
+    }
+    serde_json::Value::Object(metadata)
+}
+
 /// Persists canonical events to the `contract_events` and `account_activity`
 /// Postgres tables.
 pub struct PostgresEventSink {
@@ -69,18 +113,36 @@ impl EventSink for PostgresEventSink {
             .await
             .map_err(|e| anyhow::anyhow!("insert_contract_event: {e}"))?;
 
+            let (asset_code, asset_issuer) = match event.asset.as_deref() {
+                Some(raw) => {
+                    let (code, issuer) = normalise_asset(raw);
+                    (Some(code), issuer)
+                }
+                None => (None, None),
+            };
+
+            let mut metadata = build_metadata(event);
+            if let Some(issuer) = &asset_issuer {
+                if let Some(obj) = metadata.as_object_mut() {
+                    obj.insert(
+                        "asset_issuer".to_string(),
+                        serde_json::Value::String(issuer.clone()),
+                    );
+                }
+            }
+
             let insert_result = insert_activity(
                 &self.pool,
                 &InsertActivity {
                     account_id: event.account_id.clone(),
                     activity_type: event.kind.to_string(),
                     amount: event.amount.clone(),
-                    asset: event.asset.clone(),
+                    asset: asset_code,
                     counterparty: event.counterparty.clone(),
                     tx_hash: event.tx_hash.clone(),
                     ledger_seq: i64::from(event.ledger_seq),
                     created_at: event.occurred_at,
-                    metadata: None,
+                    metadata: Some(metadata),
                 },
             )
             .await
@@ -179,6 +241,29 @@ mod tests {
 
         assert_eq!(activity_count, 1);
         assert_eq!(contract_event_count, 1);
+    }
+
+    #[test]
+    fn normalise_asset_maps_native_to_xlm() {
+        assert_eq!(normalise_asset("native"), ("XLM".to_string(), None));
+    }
+
+    #[test]
+    fn normalise_asset_splits_code_and_issuer() {
+        let issuer = "GUSDCISSUER0000000000000000000000000000000000000000";
+        let raw = format!("USDC:{issuer}");
+        assert_eq!(
+            normalise_asset(&raw),
+            ("USDC".to_string(), Some(issuer.to_string()))
+        );
+    }
+
+    #[test]
+    fn build_metadata_marks_confirmed_and_omits_absent_memo() {
+        let event = make_event(&format!("{:0>64}", "metatest"), 900_003);
+        let metadata = build_metadata(&event);
+        assert_eq!(metadata["status"], "confirmed");
+        assert!(metadata.get("memo").is_none());
     }
 
     #[tokio::test]

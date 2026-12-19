@@ -42,6 +42,7 @@ export class PgNonceStore {
 
   /**
    * Records the nonce as seen for the given session key.
+   * Throws 'Nonce already used' if the nonce was already recorded.
    */
   async track(key: string, nonce: number): Promise<void> {
     try {
@@ -50,13 +51,50 @@ export class PgNonceStore {
         VALUES ($1, $2)
         ON CONFLICT (account, nonce) DO NOTHING
       `;
+      const result = await this.pool.query(query, [key, nonce]);
+      if (!result.rowCount || result.rowCount === 0) {
+        nonceOperations.increment('replay');
+        rootLogger.warn(
+          { key: redactSessionKey(key), nonce, status: 'replay', outcome: 'validation_failed' },
+          'Nonce replay detected'
+        );
+        throw new Error('Nonce already used');
+      }
+    } catch (err: unknown) {
+      if (err instanceof Error && err.message === 'Nonce already used') {
+        throw err;
+      }
+      nonceOperations.increment('error');
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      rootLogger.error(
+        { key: redactSessionKey(key), nonce, outcome: 'error', error: errorMessage },
+        'PgNonceStore track query failed'
+      );
+      throw err;
+    }
+  }
+
+  /**
+   * Atomically reserves a nonce for the given session key.
+   * Throws 'Nonce already used' if the nonce is already reserved/used.
+   */
+  async reserve(key: string, nonce: number): Promise<void> {
+    await this.track(key, nonce);
+  }
+
+  /**
+   * Releases a previously reserved nonce (e.g. after a failed attempt).
+   */
+  async release(key: string, nonce: number): Promise<void> {
+    try {
+      const query = 'DELETE FROM used_nonces WHERE account = $1 AND nonce = $2';
       await this.pool.query(query, [key, nonce]);
     } catch (err: unknown) {
       nonceOperations.increment('error');
       const errorMessage = err instanceof Error ? err.message : String(err);
       rootLogger.error(
         { key: redactSessionKey(key), nonce, outcome: 'error', error: errorMessage },
-        'PgNonceStore track query failed'
+        'PgNonceStore release query failed'
       );
       throw err;
     }

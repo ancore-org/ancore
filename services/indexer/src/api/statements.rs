@@ -23,10 +23,11 @@ pub struct StatementRow {
     id: String,
     timestamp: DateTime<Utc>,
     counterparty: String,
-    amount: String,
-    asset: String,
-    status: String,
-    memo_or_reference: String,
+    amount: Option<String>,
+    asset: Option<String>,
+    asset_issuer: Option<String>,
+    status: Option<String>,
+    memo_or_reference: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -51,6 +52,40 @@ fn metadata_string(metadata: Option<&serde_json::Value>, key: &str) -> Option<St
         .and_then(|value| value.get(key))
         .and_then(|value| value.as_str())
         .map(ToString::to_string)
+}
+
+/// Normalise a raw asset string into `(code, issuer)`.
+///
+/// - `native` (case-insensitive) maps to `("XLM", None)`.
+/// - `CODE:ISSUER` splits into `(Some(code), Some(issuer))`.
+/// - A bare code is returned as `(Some(code), None)`.
+fn normalise_asset(raw: &str) -> (Option<String>, Option<String>) {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return (None, None);
+    }
+    if trimmed.eq_ignore_ascii_case("native") {
+        return (Some("XLM".to_string()), None);
+    }
+    match trimmed.split_once(':') {
+        Some((code, issuer)) => {
+            let code = code.trim();
+            let issuer = issuer.trim();
+            (
+                if code.is_empty() {
+                    None
+                } else {
+                    Some(code.to_string())
+                },
+                if issuer.is_empty() {
+                    None
+                } else {
+                    Some(issuer.to_string())
+                },
+            )
+        }
+        None => (Some(trimmed.to_string()), None),
+    }
 }
 
 pub async fn rows_handler(
@@ -91,19 +126,24 @@ pub async fn rows_handler(
         .items
         .into_iter()
         .map(|activity| {
-            let status = metadata_string(activity.metadata.as_ref(), "status")
-                .unwrap_or_else(|| "unknown".to_string());
+            let status = metadata_string(activity.metadata.as_ref(), "status");
             let memo_or_reference = metadata_string(activity.metadata.as_ref(), "memoOrReference")
                 .or_else(|| metadata_string(activity.metadata.as_ref(), "memo"))
-                .or_else(|| metadata_string(activity.metadata.as_ref(), "reference"))
-                .unwrap_or_else(|| activity.tx_hash.clone());
+                .or_else(|| metadata_string(activity.metadata.as_ref(), "reference"));
+
+            let (asset, asset_issuer) = activity
+                .asset
+                .as_deref()
+                .map(normalise_asset)
+                .unwrap_or((None, None));
 
             StatementRow {
                 id: activity.id.to_string(),
                 timestamp: activity.created_at,
                 counterparty: activity.counterparty.unwrap_or_else(|| "—".to_string()),
-                amount: activity.amount.unwrap_or_else(|| "0".to_string()),
-                asset: activity.asset.unwrap_or_else(|| "XLM".to_string()),
+                amount: activity.amount,
+                asset,
+                asset_issuer,
                 status,
                 memo_or_reference,
             }

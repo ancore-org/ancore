@@ -109,7 +109,26 @@ export class RelayService implements RelayServiceContract {
 
         if (this.nonceStore) {
           try {
-            await this.nonceStore.assertFresh(request.sessionKey, request.nonce);
+            // Reserve the nonce atomically *before* any network await (e.g. the
+            // on-chain session-key lookup below), so two concurrent requests with
+            // the same nonce cannot both pass validation and execute.
+            if (typeof this.nonceStore.reserve === 'function') {
+              const reserved = await this.nonceStore.reserve(request.sessionKey, request.nonce);
+              if (!reserved) {
+                const error: RelayError = {
+                  code: RelayErrorCodes.NONCE_REPLAY,
+                  message: 'Nonce already used',
+                };
+                logNonceReplay(request, options?.clientIp);
+                span.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
+                span.setAttribute('error.code', error.code);
+                return { valid: false, error };
+              }
+            } else {
+              // Fallback for stores without atomic reserve: check then track.
+              await this.nonceStore.assertFresh(request.sessionKey, request.nonce);
+              await this.nonceStore.track(request.sessionKey, request.nonce);
+            }
           } catch (err) {
             const rawMessage = err instanceof Error ? err.message : String(err);
             if (rawMessage === 'Nonce already used') {
@@ -235,15 +254,15 @@ export class RelayService implements RelayServiceContract {
       };
     }
 
-    if (this.nonceStore) {
-      await this.nonceStore.track(request.sessionKey, request.nonce);
-    }
-
+    // The nonce was already reserved atomically inside validateRelay, before any
+    // network call. Downstream failures below release the reservation when the
+    // store supports it; otherwise a failed attempt consumes the nonce.
     if (this.useMockSubmission) {
       return { success: true, transactionId: mockTxId(), gasUsed: 0 };
     }
 
     if (!this.transactionSubmitter) {
+      await this.releaseNonce(request);
       return {
         success: false,
         error: {
@@ -256,6 +275,7 @@ export class RelayService implements RelayServiceContract {
 
     const signedXdr = this.extractSignedTransactionXdr(request);
     if (!signedXdr) {
+      await this.releaseNonce(request);
       return {
         success: false,
         error: {
@@ -317,11 +337,36 @@ export class RelayService implements RelayServiceContract {
         gasUsed,
       };
     } catch (error) {
+      await this.releaseNonce(request);
       return {
         success: false,
         error: mapSimulationError(error) ?? mapSubmissionError(error),
         gasUsed: 0,
       };
+    }
+  }
+
+  /**
+   * Release a previously reserved nonce after a failed execution attempt.
+   * Stores that do not implement `release` keep the nonce consumed, which is
+   * the safe default (a failed attempt uses up the nonce).
+   */
+  private async releaseNonce(request: RelayExecuteRequest): Promise<void> {
+    if (!this.nonceStore || typeof this.nonceStore.release !== 'function') {
+      return;
+    }
+    try {
+      await this.nonceStore.release(request.sessionKey, request.nonce);
+    } catch (err) {
+      rootLogger.error(
+        {
+          event: 'NONCE_RELEASE_ERROR',
+          sessionKey: redactAuditSessionKey(request.sessionKey),
+          nonce: request.nonce,
+          error: err instanceof Error ? err.message : String(err),
+        },
+        'Failed to release nonce reservation'
+      );
     }
   }
 
