@@ -1,5 +1,6 @@
 import React from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
+import { vi } from 'vitest';
 import { TransactionList } from '../TransactionList';
 import { TableDensityProvider } from '../../contexts/TableDensityContext';
 import type { Transaction } from '../../types/dashboard';
@@ -159,6 +160,54 @@ describe('TransactionList', () => {
 
     // The export should only include confirmed transactions
     expect(mockTransactions.length).toBe(2);
+  });
+
+  it('formats Stellar precision in rows and the CSV export', async () => {
+    const precisionTransactions: Transaction[] = [
+      {
+        id: 'tx-stroop',
+        type: 'send',
+        amount: 0.0000001,
+        timestamp: new Date('2024-01-01'),
+        status: 'confirmed',
+        counterparty: 'GPRECISION1',
+      },
+      {
+        id: 'tx-large',
+        type: 'receive',
+        amount: 1234.5,
+        timestamp: new Date('2024-01-02'),
+        status: 'confirmed',
+        counterparty: 'GPRECISION2',
+      },
+    ];
+
+    const createObjectURL = vi.fn((_blob: Blob) => 'blob:precision');
+    const revokeObjectURL = vi.fn();
+    const originalCreate = window.URL.createObjectURL;
+    const originalRevoke = window.URL.revokeObjectURL;
+    window.URL.createObjectURL = createObjectURL;
+    window.URL.revokeObjectURL = revokeObjectURL;
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    try {
+      renderWithProvider(<TransactionList transactions={precisionTransactions} />);
+
+      expect(screen.getByText('-0.0000001 XLM')).toBeInTheDocument();
+      expect(screen.getByText('+1,234.5 XLM')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /export csv/i }));
+
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      const csv = await createObjectURL.mock.calls[0][0].text();
+      expect(csv).toContain('"0.0000001"');
+      expect(csv).toContain('"1,234.5"');
+      expect(csv).not.toContain('1e-7');
+    } finally {
+      clickSpy.mockRestore();
+      window.URL.createObjectURL = originalCreate;
+      window.URL.revokeObjectURL = originalRevoke;
+    }
   });
 
   it('displays clock icon for optimistic transactions', () => {
