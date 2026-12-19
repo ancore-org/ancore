@@ -41,7 +41,7 @@ guidance. The following table is the complete contract error catalogue.
 | 5 | `SessionKeyNotFound` | No session key exists for the supplied public key. | Register the key or use a key that has not been revoked. |
 | 6 | `SessionKeyExpired` | `ledger.timestamp() >= session_key.expires_at`. | Create or refresh a session key with a future expiry. |
 | 7 | `InsufficientPermission` | The session key lacks the permission required by the operation, or its allowlist contains an invalid address. | Request the required permission and valid contract allowlist. |
-| 8 | `InvalidVersion` | `new_version <= current_version` in `migrate()`. | Migrate to a strictly greater version. |
+| 8 | `InvalidVersion` | `new_version <= current_version` or `new_version > MAX_VERSION` in `migrate()`. | Migrate to a strictly greater version that does not exceed the supported ceiling. |
 | 9 | `InvalidSignature` | Signature or signed payload is missing or cannot be verified. | Sign the canonical payload with the matching session private key. |
 | 10 | `InvalidWasmHash` | `upgrade()` received an all-zero or otherwise invalid WASM hash. | Supply the hash of the intended deployed WASM. |
 | 11 | `InvalidExpiration` | `expires_at == 0` in `add_session_key()`. | Supply a non-zero expiry timestamp. |
@@ -415,8 +415,8 @@ pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), ContractError>
 
 ### `migrate`
 
-Update the stored version number. Version must be strictly increasing. Owner
-authorization required.
+Update the stored version number. Version must be strictly increasing and must
+not exceed the supported ceiling. Owner authorization required.
 
 ```rust
 pub fn migrate(env: Env, new_version: u32) -> Result<(), ContractError>
@@ -426,7 +426,19 @@ pub fn migrate(env: Env, new_version: u32) -> Result<(), ContractError>
 
 | Name | Type | Required | Description |
 |------|------|----------|-------------|
-| `new_version` | `u32` | ✓ | Must be > current version |
+| `new_version` | `u32` | ✓ | Must be > current version and ≤ `MAX_VERSION` |
+
+**Version bounds**
+
+`migrate()` rejects any `new_version` that is not strictly greater than the
+current version, and any `new_version` above the documented ceiling
+`MAX_VERSION` (which is strictly less than `u32::MAX`). This guarantees that
+`upgrade()` — which computes `current_version.checked_add(1)` — can always
+succeed after any accepted `migrate()` call.
+
+In particular, `migrate(u32::MAX)` returns `InvalidVersion (8)`, because
+accepting it would make every subsequent `upgrade()` fail with
+`ArithmeticOverflow (16)` while `migrate()` could never lower the version again.
 
 **Returns** `void`
 
