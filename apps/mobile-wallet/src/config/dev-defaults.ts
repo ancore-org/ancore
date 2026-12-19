@@ -17,5 +17,8 @@ export const resolveMobileWalletEnv = (
     return { ...DEV_MOBILE_WALLET_ENV, ...source };
   }
 
-  return source;
+  // Outside __DEV__ never fall back to dev defaults. Return the provided
+  // source as-is so environment resolution can surface a clear configuration
+  // error when required values are missing.
+  return { ...source };
 };

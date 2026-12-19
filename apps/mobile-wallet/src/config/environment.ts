@@ -87,8 +87,12 @@ export const loadMobileWalletEnvironment = (
   const accountContractId = source.ANCORE_ACCOUNT_CONTRACT_ID?.trim();
 
   if (!accountContractId) {
+    const isDev = typeof __DEV__ !== 'undefined' && __DEV__;
+    const hint = isDev
+      ? 'Set ANCORE_ACCOUNT_CONTRACT_ID in your .env file or host environment.'
+      : 'This release build is missing required configuration. Set ANCORE_ACCOUNT_CONTRACT_ID in the host environment (e.g. Expo app config / react-native-config) before building.';
     throw new MobileWalletEnvironmentError(
-      'ANCORE_ACCOUNT_CONTRACT_ID is required to initialize the mobile wallet SDK client.'
+      `ANCORE_ACCOUNT_CONTRACT_ID is required to initialize the mobile wallet SDK client. ${hint}`
     );
   }
 
