@@ -209,7 +209,8 @@ export class ScheduledTransferService {
     const nextRunAt = computeNextRunAt(
       now,
       transfer.frequency,
-      transfer.endAt ? new Date(transfer.endAt) : undefined
+      transfer.endAt ? new Date(transfer.endAt) : undefined,
+      new Date(transfer.startAt)
     );
 
     if (nextRunAt) {
