@@ -115,16 +115,20 @@ export const Dashboard: React.FC = () => {
     hasMore,
   } = useIndexerActivity(address);
 
-  const loading = accountLoading || txLoading;
+  const hasTransactions = transactions.length > 0;
+  const isInitialLoading = (accountLoading || txLoading) && !hasTransactions;
   const error = accountError || txError;
+  const loadMoreError = txError && hasTransactions ? txError : null;
 
   // Checked before `loading`: with no address the data hooks return early
   // without clearing their initial loading flag, so the page would otherwise
   // sit on the skeleton forever instead of telling the user to connect.
   if (!address) return <ConnectWalletPrompt wallet={wallet} />;
 
-  if (loading) return <DashboardPageSkeleton />;
-  if (error) return <p className="text-destructive">Error: {error.message}</p>;
+  if (isInitialLoading) return <DashboardPageSkeleton />;
+  if (error && !hasTransactions) {
+    return <p className="text-destructive">Error: {error.message}</p>;
+  }
   if (!account) return null;
 
   return (
@@ -150,6 +154,25 @@ export const Dashboard: React.FC = () => {
           </Link>
         }
       />
+      {loadMoreError && (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-4 rounded-2xl border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          <div>
+            <p className="font-medium">Could not load more transactions</p>
+            <p className="mt-1">{loadMoreError.message}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadMore()}
+            disabled={txLoading}
+            className="rounded-full border border-destructive/30 px-3 py-1.5 font-medium transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {txLoading ? 'Retrying...' : 'Retry'}
+          </button>
+        </div>
+      )}
       {hasMore && (
         <div className="flex justify-center">
           <button
