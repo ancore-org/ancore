@@ -145,6 +145,9 @@ export class RelayService implements RelayServiceContract {
 
         try {
           const targetContract = request.parameters.accountAddress as string;
+          // Use the single shared network config (derived from STELLAR_NETWORK)
+          // so session-key verification and transaction submission always target
+          // the same network.
           const { RPC_URL, NETWORK_PASSPHRASE } = getEnv();
           const onChainKey = await getSessionKey(targetContract, request.sessionKey, {
             server: new rpc.Server(RPC_URL) as unknown as Parameters<
@@ -195,15 +198,19 @@ export class RelayService implements RelayServiceContract {
             stepUpConfirmed,
           });
           if (!policyCheck.valid || policyCheck.requiresStepUp) {
+            const requiresStepUp = policyCheck.requiresStepUp === true;
             const error: RelayError = policyCheck.error ?? {
               code: RelayErrorCodes.POLICY_DENIED,
-              message: 'This transfer requires additional confirmation.',
+              message: requiresStepUp
+                ? 'This transfer requires additional confirmation.'
+                : 'Transfer denied by transfer policy.',
             };
             span.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
             span.setAttribute('error.code', error.code);
+            span.setAttribute('policy.requires_step_up', requiresStepUp);
             return {
               valid: false,
-              requiresStepUp: policyCheck.requiresStepUp,
+              requiresStepUp,
               error,
             };
           }
@@ -225,11 +232,14 @@ export class RelayService implements RelayServiceContract {
     const validation = await this.validateRelay(request, options);
     relaySubmissionDuration.observe('validate', (Date.now() - validateStart) / 1000);
     if (!validation.valid || validation.requiresStepUp) {
+      const requiresStepUp = validation.requiresStepUp === true;
       return {
         success: false,
         error: validation.error ?? {
           code: RelayErrorCodes.POLICY_DENIED,
-          message: 'This transfer requires additional confirmation.',
+          message: requiresStepUp
+            ? 'This transfer requires additional confirmation.'
+            : 'Transfer denied by transfer policy.',
         },
         gasUsed: 0,
       };

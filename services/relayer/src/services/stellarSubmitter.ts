@@ -124,9 +124,11 @@ export function resolveStellarNetwork(value: string | undefined): Network {
 export function createStellarSubmitterFromEnv(): StellarTransactionSubmitter {
   // STELLAR_NETWORK is validated as an enum by src/config/env.ts, so an
   // unrecognised value fails at boot instead of silently becoming `testnet`.
+  // The shared network config also guarantees the passphrase matches the
+  // selected network, keeping submission aligned with session-key checks.
   const { STELLAR_NETWORK: network, STELLAR_NETWORK_PASSPHRASE: networkPassphrase } = getEnv();
   return new StellarTransactionSubmitter({
     network,
-    ...(networkPassphrase ? { networkPassphrase } : {}),
+    networkPassphrase,
   });
 }
