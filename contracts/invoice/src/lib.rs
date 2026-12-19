@@ -2,6 +2,8 @@
 // `create` takes 8 args (env + 7 invoice fields); the Soroban macros expand it
 // into generated client/impl fns that trip clippy's default 7-arg threshold.
 #![allow(clippy::too_many_arguments)]
+// Existing Events::publish calls are deprecated in soroban-sdk 30; keep the event schema stable.
+#![allow(deprecated)]
 
 //! # Ancore Invoice Contract
 //!

@@ -1,5 +1,7 @@
 #![no_std]
 #![allow(clippy::too_many_arguments)]
+// Existing Events::publish calls are deprecated in soroban-sdk 30; keep the event schema stable.
+#![allow(deprecated)]
 
 //! # Ancore Upgrade Governor
 //!
