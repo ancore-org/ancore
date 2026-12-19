@@ -1,4 +1,4 @@
-import { randomBytes } from 'crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { trace, SpanStatusCode } from '@opentelemetry/api';
 import { validateTransferPolicyConstraints } from '../validation/transferPolicy';
 import { getSessionKey } from '@ancore/account-abstraction';
@@ -30,6 +30,30 @@ import { INTERNAL_STORAGE_ERROR } from '../utils/errorSanitizer';
 
 const SIGNED_TX_PARAMETER = 'signedTransactionXdr';
 const startTime = Date.now();
+const STEP_UP_TOKEN_TTL_MS = 5 * 60 * 1000;
+const STEP_UP_TOKEN_PREFIX = 'v1';
+
+interface ExecutedTransferRecord {
+  account: string;
+  amount: number;
+  timestamp: number;
+}
+
+interface StepUpTokenPayload {
+  account: string;
+  amount: number;
+  assetCode: string;
+  exp: number;
+}
+
+function utcDayKey(timestamp: number): string {
+  return new Date(timestamp).toISOString().slice(0, 10);
+}
+
+function stepUpSigningSecret(): string {
+  const env = getEnv() as unknown as Record<string, string | undefined>;
+  return env.RELAYER_STEP_UP_SECRET ?? env.RELAYER_API_KEY ?? 'ancore-relayer-step-up-secret';
+}
 
 function mockTxId(): string {
   return randomBytes(32).toString('hex').toUpperCase();
@@ -63,6 +87,7 @@ function isMockSubmissionEnabled(options?: RelayServiceOptions): boolean {
 
 export class RelayService implements RelayServiceContract {
   private readonly useMockSubmission: boolean;
+  private readonly executedTransfers: ExecutedTransferRecord[] = [];
 
   constructor(
     private readonly signatureService: SignatureServiceContract,
@@ -186,7 +211,15 @@ export class RelayService implements RelayServiceContract {
         }
 
         if (request.transferPolicy) {
-          const { policy, amount, todayTotal, assetCode, stepUpConfirmed } = request.transferPolicy;
+          const { policy, amount, assetCode } = request.transferPolicy;
+          const account = this.resolvePolicyAccount(request);
+          const todayTotal = this.getRecordedDailyTotal(account);
+          const stepUpConfirmed = this.verifyStepUpToken(
+            request.transferPolicy.stepUpToken,
+            account,
+            amount,
+            assetCode
+          );
           const policyCheck = validateTransferPolicyConstraints({
             amount,
             todayTotal,
@@ -240,6 +273,7 @@ export class RelayService implements RelayServiceContract {
     }
 
     if (this.useMockSubmission) {
+      this.recordExecutedTransfer(request);
       return { success: true, transactionId: mockTxId(), gasUsed: 0 };
     }
 
@@ -310,6 +344,8 @@ export class RelayService implements RelayServiceContract {
       const submitDurationSeconds = (Date.now() - submitStart) / 1000;
       recordSubmitLatency(submitDurationSeconds);
       relaySubmissionDuration.observe('execute', submitDurationSeconds);
+
+      this.recordExecutedTransfer(request);
 
       return {
         success: true,
@@ -440,6 +476,96 @@ export class RelayService implements RelayServiceContract {
     }
 
     return { status: 'ok' };
+  }
+
+  /**
+   * Issues a server-verified step-up confirmation token bound to the account,
+   * amount and asset. Clients must present this token instead of a boolean.
+   */
+  issueStepUpToken(account: string, amount: number, assetCode: string): string {
+    const payload: StepUpTokenPayload = {
+      account,
+      amount,
+      assetCode,
+      exp: Date.now() + STEP_UP_TOKEN_TTL_MS,
+    };
+    const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+    const signature = createHmac('sha256', stepUpSigningSecret())
+      .update(`${STEP_UP_TOKEN_PREFIX}.${encoded}`)
+      .digest('base64url');
+    return `${STEP_UP_TOKEN_PREFIX}.${encoded}.${signature}`;
+  }
+
+  private verifyStepUpToken(
+    token: unknown,
+    account: string,
+    amount: number,
+    assetCode: string
+  ): boolean {
+    if (typeof token !== 'string' || token.length === 0) {
+      return false;
+    }
+    const parts = token.split('.');
+    if (parts.length !== 3 || parts[0] !== STEP_UP_TOKEN_PREFIX) {
+      return false;
+    }
+    const [, encoded, providedSignature] = parts;
+    const expectedSignature = createHmac('sha256', stepUpSigningSecret())
+      .update(`${STEP_UP_TOKEN_PREFIX}.${encoded}`)
+      .digest('base64url');
+    const providedBuf = Buffer.from(providedSignature, 'utf8');
+    const expectedBuf = Buffer.from(expectedSignature, 'utf8');
+    if (
+      providedBuf.length !== expectedBuf.length ||
+      !timingSafeEqual(providedBuf, expectedBuf)
+    ) {
+      return false;
+    }
+    try {
+      const payload = JSON.parse(
+        Buffer.from(encoded, 'base64url').toString('utf8')
+      ) as StepUpTokenPayload;
+      if (typeof payload.exp !== 'number' || payload.exp < Date.now()) {
+        return false;
+      }
+      return (
+        payload.account === account &&
+        payload.amount === amount &&
+        payload.assetCode === assetCode
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private resolvePolicyAccount(request: RelayExecuteRequest): string {
+    const accountAddress = request.parameters.accountAddress;
+    if (typeof accountAddress === 'string' && accountAddress.length > 0) {
+      return accountAddress;
+    }
+    return request.sessionKey;
+  }
+
+  private getRecordedDailyTotal(account: string): number {
+    const today = utcDayKey(Date.now());
+    return this.executedTransfers
+      .filter((record) => record.account === account && utcDayKey(record.timestamp) === today)
+      .reduce((sum, record) => sum + record.amount, 0);
+  }
+
+  private recordExecutedTransfer(request: RelayExecuteRequest): void {
+    if (!request.transferPolicy) {
+      return;
+    }
+    const amount = Number(request.transferPolicy.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return;
+    }
+    this.executedTransfers.push({
+      account: this.resolvePolicyAccount(request),
+      amount,
+      timestamp: Date.now(),
+    });
   }
 
   private extractSignedTransactionXdr(request: RelayExecuteRequest): string | null {
