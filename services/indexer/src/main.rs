@@ -111,6 +111,25 @@ fn rpc_source_from_env() -> anyhow::Result<ancore_indexer::ingest::RpcEventSourc
     ))
 }
 
+const DEFAULT_INGEST_POLL_INTERVAL_SECS: u64 = 5;
+
+fn parse_poll_interval_secs(value: Option<&str>) -> anyhow::Result<std::time::Duration> {
+    let Some(raw) = value else {
+        return Ok(std::time::Duration::from_secs(
+            DEFAULT_INGEST_POLL_INTERVAL_SECS,
+        ));
+    };
+    let seconds = raw.trim().parse::<u64>().map_err(|_| {
+        anyhow::anyhow!(
+            "INGEST_POLL_INTERVAL_SECS must be a positive integer number of seconds, got {raw:?}"
+        )
+    })?;
+    if seconds == 0 {
+        anyhow::bail!("INGEST_POLL_INTERVAL_SECS must be greater than zero");
+    }
+    Ok(std::time::Duration::from_secs(seconds))
+}
+
 async fn run_backfill(from: u32, to: u32, batch_size: usize) -> anyhow::Result<()> {
     let pool = connect_pool().await?;
     let source = rpc_source_from_env()?;
@@ -244,10 +263,9 @@ async fn main() -> anyhow::Result<()> {
     // than failing to boot.
     match rpc_source_from_env() {
         Ok(source) => {
-            let poll_interval_secs = std::env::var("INGEST_POLL_INTERVAL_SECS")
-                .ok()
-                .and_then(|v| v.parse::<u64>().ok())
-                .unwrap_or(5);
+            let ingest_poll_interval = parse_poll_interval_secs(
+                std::env::var("INGEST_POLL_INTERVAL_SECS").ok().as_deref(),
+            )?;
 
             let sink = ancore_indexer::ingest::PostgresEventSink::new(pool.clone());
             let checkpoint_store =
@@ -264,9 +282,10 @@ async fn main() -> anyhow::Result<()> {
             .bootstrap_from_store()
             .await?;
 
+            let interval = tokio::time::interval(ingest_poll_interval);
+
             tokio::spawn(async move {
-                let mut interval =
-                    tokio::time::interval(std::time::Duration::from_secs(poll_interval_secs));
+                let mut interval = interval;
                 loop {
                     interval.tick().await;
                     match worker.run_once().await {
@@ -290,7 +309,10 @@ async fn main() -> anyhow::Result<()> {
                 }
             });
 
-            tracing::info!(interval_secs = poll_interval_secs, "ingest worker started");
+            tracing::info!(
+                interval_secs = ingest_poll_interval.as_secs(),
+                "ingest worker started"
+            );
         }
         Err(_) => {
             tracing::warn!(
@@ -349,4 +371,48 @@ async fn main() -> anyhow::Result<()> {
     axum::serve(listener, app).await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_poll_interval_secs;
+    use std::time::Duration;
+
+    #[test]
+    fn poll_interval_defaults_to_five_seconds_when_unset() {
+        assert_eq!(
+            parse_poll_interval_secs(None).expect("default interval"),
+            Duration::from_secs(5)
+        );
+    }
+
+    #[test]
+    fn poll_interval_parses_positive_seconds() {
+        assert_eq!(
+            parse_poll_interval_secs(Some("30")).expect("valid interval"),
+            Duration::from_secs(30)
+        );
+        assert_eq!(
+            parse_poll_interval_secs(Some(" 12 ")).expect("trimmed interval"),
+            Duration::from_secs(12)
+        );
+    }
+
+    #[test]
+    fn poll_interval_rejects_zero() {
+        let err = parse_poll_interval_secs(Some("0")).expect_err("zero must be rejected");
+        let message = err.to_string();
+        assert!(message.contains("INGEST_POLL_INTERVAL_SECS"));
+        assert!(message.contains("greater than zero"));
+    }
+
+    #[test]
+    fn poll_interval_rejects_invalid_values() {
+        for value in ["-1", "abc", " "] {
+            assert!(
+                parse_poll_interval_secs(Some(value)).is_err(),
+                "value {value:?} should be rejected"
+            );
+        }
+    }
 }
