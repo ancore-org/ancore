@@ -30,12 +30,35 @@ describe('SignTransactionApprovalScreen', () => {
       </MemoryRouter>
     );
 
-    // Assert that malicious markup is escaped in text content
+    // Assert that malicious markup is stripped from the rendered text
     expect(screen.queryByText(/<script>/)).not.toBeInTheDocument();
-    expect(
-      screen.getByText(/&lt;script&gt;alert\(1\)&lt;&#x2F;script&gt;Sign/)
-    ).toBeInTheDocument();
-    expect(screen.getByText(/&lt;img src=x onerror=alert\(1\)&gt;Review/)).toBeInTheDocument();
+    expect(screen.getByText('Sign')).toBeInTheDocument();
+    expect(screen.getByText('Review')).toBeInTheDocument();
+    expect(screen.getByText('Click here')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('&lt;');
+    expect(document.body.textContent).not.toContain('&#x2F;');
+  });
+
+  it('renders slash and ampersand as literal characters in approval display fields', () => {
+    render(
+      <MemoryRouter>
+        <SignTransactionApprovalScreen
+          requestId="req-literal"
+          title="a/b & c"
+          subtitle="Send 1/2 & confirm"
+          description="Approve to swap XLM/USDC & earn"
+          origin="https://dapp.example"
+          dAppName="DEX / Swap & Earn"
+        />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByText('a/b & c')).toBeInTheDocument();
+    expect(screen.getByText('Send 1/2 & confirm')).toBeInTheDocument();
+    expect(screen.getByText('Approve to swap XLM/USDC & earn')).toBeInTheDocument();
+    expect(screen.getByText('DEX / Swap & Earn (https://dapp.example)')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('&amp;');
+    expect(document.body.textContent).not.toContain('&#x2F;');
   });
 
   it('renders sanitized origin and contract metadata safely', () => {
