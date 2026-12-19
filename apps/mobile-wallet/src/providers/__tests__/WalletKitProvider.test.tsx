@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { WalletKitProvider, useWalletConnect } from '../WalletKitProvider';
 import { SessionTypes } from '@walletconnect/types';
 
@@ -370,5 +370,130 @@ describe('WalletKitProvider', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.queryByTestId('sign-xdr-sheet')).not.toBeInTheDocument();
+  });
+
+  it('waits for approval before signing a stellar_signMessage request', async () => {
+    const mockWalletKit = createMockWalletKit() as any;
+    const session = {
+      topic: 'topic-message',
+      peer: { metadata: { name: 'WC dApp', url: 'https://wc.example' } },
+      namespaces: {},
+    };
+    mockWalletKit.getActiveSessions.mockReturnValue({ 'topic-message': session });
+    const signMessage = jest.fn().mockResolvedValue({ signature: 'signed-message' });
+    const stellarHandlers = {
+      handleStellarSignXDR: jest.fn(),
+      handleStellarSignAndSubmitXDR: jest.fn(),
+      handleStellarSignMessage: signMessage,
+      handleStellarSignAuthEntry: jest.fn(),
+    };
+
+    render(
+      <WalletKitProvider
+        projectId="test-project-id"
+        walletKitInstance={mockWalletKit}
+        stellarHandlers={stellarHandlers}
+      >
+        <div>child</div>
+      </WalletKitProvider>
+    );
+
+    mockWalletKit.triggerEvent('session_request', {
+      id: 44,
+      topic: 'topic-message',
+      session,
+      params: {
+        request: {
+          method: 'stellar_signMessage',
+          params: { message: 'Sign this message' },
+        },
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('sign-message-sheet')).toBeInTheDocument();
+    });
+    expect(screen.getByText('Sign this message')).toBeInTheDocument();
+    expect(signMessage).not.toHaveBeenCalled();
+    expect(mockWalletKit.respondSessionRequest).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText('Approve'));
+
+    await waitFor(() => {
+      expect(signMessage).toHaveBeenCalledWith({ message: 'Sign this message' }, session);
+    });
+    await waitFor(() => {
+      expect(mockWalletKit.respondSessionRequest).toHaveBeenCalledWith({
+        topic: 'topic-message',
+        response: {
+          id: 44,
+          jsonrpc: '2.0',
+          result: { signature: 'signed-message' },
+        },
+      });
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId('sign-message-sheet')).not.toBeInTheDocument();
+    });
+  });
+
+  it('rejects a declined stellar_signMessage request with error 4001 and no signature', async () => {
+    const mockWalletKit = createMockWalletKit() as any;
+    const session = {
+      topic: 'topic-message',
+      peer: { metadata: { name: 'WC dApp', url: 'https://wc.example' } },
+      namespaces: {},
+    };
+    mockWalletKit.getActiveSessions.mockReturnValue({ 'topic-message': session });
+    const signMessage = jest.fn();
+    const stellarHandlers = {
+      handleStellarSignXDR: jest.fn(),
+      handleStellarSignAndSubmitXDR: jest.fn(),
+      handleStellarSignMessage: signMessage,
+      handleStellarSignAuthEntry: jest.fn(),
+    };
+
+    render(
+      <WalletKitProvider
+        projectId="test-project-id"
+        walletKitInstance={mockWalletKit}
+        stellarHandlers={stellarHandlers}
+      >
+        <div>child</div>
+      </WalletKitProvider>
+    );
+
+    mockWalletKit.triggerEvent('session_request', {
+      id: 45,
+      topic: 'topic-message',
+      session,
+      params: {
+        request: {
+          method: 'stellar_signMessage',
+          params: { message: 'Sign this message' },
+        },
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('sign-message-sheet')).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText('Reject'));
+
+    await waitFor(() => {
+      expect(mockWalletKit.respondSessionRequest).toHaveBeenCalledWith({
+        topic: 'topic-message',
+        response: {
+          id: 45,
+          jsonrpc: '2.0',
+          error: { code: 4001, message: 'User rejected the request' },
+        },
+      });
+    });
+    expect(signMessage).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(screen.queryByTestId('sign-message-sheet')).not.toBeInTheDocument();
+    });
   });
 });
