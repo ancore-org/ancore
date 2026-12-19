@@ -47,6 +47,7 @@ if (deniedButConfigured.length > 0) {
 const pnpmDir = path.join(__dirname, '..', 'node_modules', '.pnpm');
 if (fs.existsSync(pnpmDir)) {
   const foundScripts = [];
+  const parseErrors = [];
   const entries = fs.readdirSync(pnpmDir, { withFileTypes: true });
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
@@ -67,8 +68,20 @@ if (fs.existsSync(pnpmDir)) {
         if (scripts.length > 0 && !allowed.has(pkg.name) && !denied.has(pkg.name)) {
           foundScripts.push({ name: pkg.name, scripts });
         }
-      } catch {}
+      } catch (err) {
+        parseErrors.push({
+          path: pkgPath,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
+  }
+  if (parseErrors.length > 0) {
+    console.error('Packages with unreadable package.json:');
+    for (const { path: pkgPath, message } of parseErrors) {
+      console.error(`  - ${pkgPath}: ${message}`);
+    }
+    process.exitCode = 1;
   }
   if (foundScripts.length > 0) {
     console.error('Unallowlisted packages with install scripts found:');
