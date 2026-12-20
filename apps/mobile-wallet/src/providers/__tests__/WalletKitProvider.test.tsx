@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { WalletKitProvider, useWalletConnect } from '../WalletKitProvider';
 import { SessionTypes } from '@walletconnect/types';
 
@@ -370,5 +370,98 @@ describe('WalletKitProvider', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.queryByTestId('sign-xdr-sheet')).not.toBeInTheDocument();
+  });
+
+  it('requires approval before signing a stellar_signMessage request', async () => {
+    const mockWalletKit = createMockWalletKit() as any;
+    const session = {
+      topic: 'topic-message',
+      peer: { metadata: { name: 'Message dApp', url: 'https://message.example' } },
+      namespaces: {},
+    };
+    const signMessage = jest.fn().mockResolvedValue({ signature: 'signed-message' });
+    mockWalletKit.getActiveSessions.mockReturnValue({ 'topic-message': session });
+
+    render(
+      <WalletKitProvider
+        projectId="test-project-id"
+        walletKitInstance={mockWalletKit}
+        stellarHandlers={{ handleStellarSignMessage: signMessage } as any}
+      >
+        <div>child</div>
+      </WalletKitProvider>
+    );
+
+    mockWalletKit.triggerEvent('session_request', {
+      id: 44,
+      topic: 'topic-message',
+      session,
+      params: {
+        request: {
+          method: 'stellar_signMessage',
+          params: { message: 'Please sign this exact text.' },
+        },
+      },
+    });
+
+    expect(await screen.findByText('Approve Message Signature')).toBeInTheDocument();
+    expect(screen.getByText('Please sign this exact text.')).toBeInTheDocument();
+    expect(signMessage).not.toHaveBeenCalled();
+    expect(mockWalletKit.respondSessionRequest).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+
+    await waitFor(() => {
+      expect(signMessage).toHaveBeenCalledWith({ message: 'Please sign this exact text.' }, session);
+      expect(mockWalletKit.respondSessionRequest).toHaveBeenCalledWith({
+        topic: 'topic-message',
+        response: {
+          id: 44,
+          jsonrpc: '2.0',
+          result: { signature: 'signed-message' },
+        },
+      });
+    });
+  });
+
+  it('returns error 4001 when a stellar_signMessage request is rejected', async () => {
+    const mockWalletKit = createMockWalletKit() as any;
+    const session = {
+      topic: 'topic-message',
+      peer: { metadata: { name: 'Message dApp', url: 'https://message.example' } },
+      namespaces: {},
+    };
+    mockWalletKit.getActiveSessions.mockReturnValue({ 'topic-message': session });
+
+    render(
+      <WalletKitProvider projectId="test-project-id" walletKitInstance={mockWalletKit}>
+        <div>child</div>
+      </WalletKitProvider>
+    );
+
+    mockWalletKit.triggerEvent('session_request', {
+      id: 45,
+      topic: 'topic-message',
+      session,
+      params: {
+        request: {
+          method: 'stellar_signMessage',
+          params: { message: 'Do not sign without consent.' },
+        },
+      },
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Reject' }));
+
+    await waitFor(() => {
+      expect(mockWalletKit.respondSessionRequest).toHaveBeenCalledWith({
+        topic: 'topic-message',
+        response: {
+          id: 45,
+          jsonrpc: '2.0',
+          error: { code: 4001, message: 'User rejected the request' },
+        },
+      });
+    });
   });
 });
