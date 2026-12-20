@@ -320,6 +320,48 @@ describe('unlock-rate-limit', () => {
       expect(checkUnlockRateLimit(state).locked).toBe(false);
     });
 
+    // Issue #1742: failedAttempts must keep accumulating across expired
+    // locks so backoff actually escalates, instead of cycling at the base
+    // duration forever. This simulates the real attack pattern: wait out
+    // each lock, then try again.
+    it('escalates backoff to the 60 second cap across 10 consecutive failures with advancing time', () => {
+      let state = resetUnlockAttempts();
+
+      for (let i = 0; i < 10; i += 1) {
+        state = recordUnlockFailure(state);
+        const result = checkUnlockRateLimit(state);
+        if (result.locked) {
+          // Wait out the current lock entirely before the next failure,
+          // the way a real attacker retrying after a cooldown would.
+          vi.advanceTimersByTime(result.retryAfterMs);
+        }
+      }
+
+      expect(state.failedAttempts).toBe(10);
+      // 10 failures (5 past the threshold): 1_000 * 2^5 = 32_000, not yet capped.
+      expect(calculateUnlockBackoffMs(state.failedAttempts)).toBe(32_000);
+
+      // An 11th failure crosses into the 60 second cap.
+      const finalFailure = recordUnlockFailure(state);
+      expect(finalFailure.failedAttempts).toBe(11);
+      expect(checkUnlockRateLimit(finalFailure).retryAfterMs).toBe(UNLOCK_MAX_BACKOFF_MS);
+    });
+
+    it('a successful unlock resets the failure count to 0', () => {
+      let state = resetUnlockAttempts();
+      for (let i = 0; i < UNLOCK_MAX_ATTEMPTS + 3; i += 1) {
+        state = recordUnlockFailure(state);
+      }
+      expect(state.failedAttempts).toBeGreaterThan(0);
+
+      // A successful unlock is represented by resetUnlockAttempts(), the
+      // same state transition clearUnlockAttemptState persists.
+      const afterSuccess = resetUnlockAttempts();
+      expect(afterSuccess.failedAttempts).toBe(0);
+      expect(afterSuccess.lockedUntil).toBeNull();
+      expect(checkUnlockRateLimit(afterSuccess).locked).toBe(false);
+    });
+
     it('maintains lockout until exactly the lockedUntil time', () => {
       let state = resetUnlockAttempts();
       for (let i = 0; i < UNLOCK_MAX_ATTEMPTS; i += 1) {
