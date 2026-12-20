@@ -20,11 +20,21 @@ on:
 permissions:
   contents: write
   packages: write
+  checks: write
 
 env:
   DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
 
 jobs:
+  # ── Release gate (reusable workflow) ─────────────────────────────────────
+  release-gate:
+    name: Release Gate
+    uses: ./.github/workflows/release-gate.yml
+    permissions:
+      contents: write
+      checks: write
+    secrets: inherit
+
   # ── Dry-run gate ─────────────────────────────────────────────────────────
   dry-run:
     name: Dry-Run Gate
@@ -98,19 +108,45 @@ jobs:
       - name: Run tests
         run: pnpm test
 
-      - name: Publish to npm
-        if: |
-          startsWith(github.ref, 'refs/tags/') &&
-          env.DRY_RUN == 'false'
-        run: pnpm publish -r --no-git-checks
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
       - name: Dry-run npm publish (no-op)
         if: env.DRY_RUN == 'true'
         run: |
           echo "[DRY RUN] Would publish packages to npm"
           pnpm publish -r --no-git-checks --dry-run || true
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  # ── Publish Node packages (gated on release-gate) ────────────────────────
+  publish:
+    name: Publish to npm
+    needs: [release-gate, dry-run, build]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/') && (github.event.inputs.dry_run || 'false') == 'false'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages
+        run: pnpm build
+
+      - name: Publish to npm
+        run: pnpm publish -r --no-git-checks
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -157,9 +193,15 @@ jobs:
   # ── Create GitHub release ────────────────────────────────────────────────
   github-release:
     name: Create GitHub Release
-    needs: [build, contracts]
+    needs: [release-gate, build, contracts, publish]
     runs-on: ubuntu-latest
-    if: (github.event.inputs.dry_run || 'false') == 'false'
+    if: >-
+      !failure() && !cancelled() &&
+      needs.release-gate.result == 'success' &&
+      needs.build.result == 'success' &&
+      needs.contracts.result == 'success' &&
+      (needs.publish.result == 'success' || needs.publish.result == 'skipped') &&
+      (github.event.inputs.dry_run || 'false') == 'false'
     steps:
       - uses: actions/checkout@v7
         with:
