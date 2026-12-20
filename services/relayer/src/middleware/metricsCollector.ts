@@ -9,6 +9,12 @@ import {
 import type { LoggedRequest } from './requestLogger';
 
 const RELAY_PATH_PREFIX = '/relay/';
+const RELAY_ROUTE_LABELS: Readonly<Record<string, string>> = {
+  'POST /relay/execute': 'POST /relay/execute',
+  'POST /relay/validate': 'POST /relay/validate',
+  'GET /relay/status': 'GET /relay/status',
+};
+const UNKNOWN_ROUTE_LABEL = 'unknown';
 
 export function createMetricsCollectorMiddleware(mockMode?: boolean): RequestHandler {
   if (mockMode !== undefined) {
@@ -21,8 +27,8 @@ export function createMetricsCollectorMiddleware(mockMode?: boolean): RequestHan
       return;
     }
 
-    const route = `${req.method} ${req.path}`;
-    relayRequestTotal.increment(route);
+    const route = `${req.method.toUpperCase()} ${req.path}`;
+    relayRequestTotal.increment(RELAY_ROUTE_LABELS[route] ?? UNKNOWN_ROUTE_LABEL);
 
     res.on('finish', () => {
       const startMs = (req as LoggedRequest).startTime ?? Date.now();

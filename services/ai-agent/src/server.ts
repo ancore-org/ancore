@@ -1,14 +1,17 @@
 import express, { Express, Request, Response } from 'express';
 import { intentSchema, HIGH_VALUE_PAYMENT_THRESHOLD } from './schemas/intent';
+import { isAcceptableRecipient } from './schemas/recipient';
 import { requestLogger } from './middleware/request-logger';
 import { draftIntentRateLimiter } from './middleware/rate-limiter';
 import { requireApiKey } from './middleware/auth';
 import { scoreRisk } from './risk';
 import { generateDraftIntent } from './draft-intent';
+import { HandleResolverTimeoutError } from './handle-resolver';
 import { enforceNoAutonomousExecution } from './guardrail';
 import { redactSecrets } from './logging/redact-secrets';
 import { log } from './logging/logger';
 import type { DraftIntentResponse } from './types';
+import { RecipientResolutionError } from './recipients';
 
 const MAX_PROMPT_LENGTH = 2000;
 const MAX_ACCOUNT_ID_LENGTH = 128;
@@ -46,6 +49,29 @@ function knownRecipientsFromBody(body: unknown): Set<string> | undefined {
 }
 
 /**
+ * Number of trusted reverse-proxy hops in front of this service (#1771).
+ *
+ * Express only reads `X-Forwarded-For` when `trust proxy` is configured.
+ * With the default (unset or non-positive) `req.ip` is the socket peer, so
+ * every client behind a load balancer shares one rate-limit bucket. Set
+ * `TRUST_PROXY_HOPS` to the exact hop count in proxied deployments; invalid
+ * values are treated as 0 so forwarding headers are never trusted by accident.
+ */
+function parseTrustProxyHops(value: string | undefined): number {
+  if (!value) {
+    return 0;
+  }
+
+  const trimmed = value.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return 0;
+  }
+
+  const hops = Number(trimmed);
+  return Number.isSafeInteger(hops) ? hops : 0;
+}
+
+/**
  * App factory — exported for testing.
  *
  * Creates and configures the Express application for the AI Agent service.
@@ -53,6 +79,11 @@ function knownRecipientsFromBody(body: unknown): Set<string> | undefined {
  */
 export function createApp(): Express {
   const app = express();
+
+  const trustProxyHops = parseTrustProxyHops(process.env['TRUST_PROXY_HOPS']);
+  if (trustProxyHops > 0) {
+    app.set('trust proxy', trustProxyHops);
+  }
 
   app.use(express.json());
 
@@ -97,6 +128,12 @@ export function createApp(): Express {
         });
       }
 
+      if (!isAcceptableRecipient(accountId)) {
+        return res.status(400).json({
+          error: 'Invalid accountId: must be a Stellar address (G...) or an @username handle',
+        });
+      }
+
       try {
         const { intent, summary, source } = await generateDraftIntent({ prompt, accountId });
         const knownRecipients = knownRecipientsFromBody(req.body);
@@ -131,10 +168,16 @@ export function createApp(): Express {
         const message = err instanceof Error ? err.message : String(err);
         log.error({ accountId, error: message }, 'draft_intent_failed');
 
+        // A stalled resolver is an upstream availability problem, not a bad
+        // request: answer 503 quickly instead of hanging the request (#1769).
+        if (err instanceof HandleResolverTimeoutError) {
+          return res.status(503).json({ error: 'Handle resolver timed out' });
+        }
+
         // A recipient we cannot validate or resolve is a question for the user,
         // not a server fault — covers a missing/malformed destination and an
         // unresolvable @handle on either intent type (#1210).
-        if (/destination|recipient/i.test(message)) {
+        if (err instanceof RecipientResolutionError) {
           return res.status(400).json({
             error: 'Needs clarification',
             message:

@@ -175,12 +175,32 @@ export interface EvaluateAppGateOptions {
   bypass?: boolean;
 }
 
+export const isDevelopmentBuild = (): boolean => typeof __DEV__ !== 'undefined' && __DEV__;
+
+/**
+ * Resolves the dev-only gate bypass. The flag is ignored in release builds so
+ * a stray environment variable cannot disable the force-update or maintenance
+ * gates; a warning is logged when a requested bypass is dropped.
+ */
+export const resolveAppGateBypass = (bypass: boolean | undefined): boolean => {
+  if (!bypass) {
+    return false;
+  }
+  if (isDevelopmentBuild()) {
+    return true;
+  }
+  console.warn(
+    'App gate bypass is only honored in development builds; evaluating the remote config gate.'
+  );
+  return false;
+};
+
 export const evaluateAppGate = ({
   config,
   appVersion,
   bypass,
 }: EvaluateAppGateOptions): AppGateResult => {
-  if (bypass) {
+  if (resolveAppGateBypass(bypass)) {
     return { status: 'ok' };
   }
 
@@ -225,13 +245,14 @@ export const checkAppGate = async ({
   fetchFn,
   timeoutMs,
 }: CheckAppGateOptions): Promise<AppGateResult> => {
-  if (!configUrl || !appVersion || bypass) {
+  const bypassActive = resolveAppGateBypass(bypass);
+  if (!configUrl || !appVersion || bypassActive) {
     return { status: 'ok' };
   }
 
   try {
     const config = await fetchRemoteAppConfig(configUrl, fetchFn, timeoutMs);
-    return evaluateAppGate({ config, appVersion, bypass });
+    return evaluateAppGate({ config, appVersion });
   } catch {
     // Includes the timeout above: a config host that hangs is treated exactly
     // like one that refuses the connection.

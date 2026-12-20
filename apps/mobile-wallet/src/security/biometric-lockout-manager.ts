@@ -25,24 +25,31 @@ export class BiometricLockoutManager {
   async initialize(): Promise<void> {
     const raw = await this.storage.getItem(LOCKOUT_STORAGE_KEY);
     if (raw) {
+      let persisted: BiometricLockoutState;
       try {
-        const persisted: BiometricLockoutState = JSON.parse(raw);
+        const candidate: unknown = JSON.parse(raw);
         // Basic shape validation
         if (
-          typeof persisted.failedAttempts !== 'number' ||
-          typeof persisted.permanentlyLocked !== 'boolean' ||
-          (persisted.lockedUntil !== null && typeof persisted.lockedUntil !== 'number')
+          !candidate ||
+          typeof candidate !== 'object' ||
+          typeof (candidate as BiometricLockoutState).failedAttempts !== 'number' ||
+          typeof (candidate as BiometricLockoutState).permanentlyLocked !== 'boolean' ||
+          ((candidate as BiometricLockoutState).lockedUntil !== null &&
+            typeof (candidate as BiometricLockoutState).lockedUntil !== 'number')
         ) {
           throw new Error('Invalid state shape');
         }
-        this.state = persisted;
-        // Auto-clear expired time-based lockout on load
-        if (this.isTimedLockoutExpired()) {
-          await this.clearTimedLockout();
-        }
+        persisted = candidate as BiometricLockoutState;
       } catch {
         // Corrupt state: reset to safe default
         await this.reset();
+        return;
+      }
+
+      this.state = persisted;
+      // Storage errors here must propagate; they are not evidence of corruption.
+      if (this.isTimedLockoutExpired()) {
+        await this.clearTimedLockout();
       }
     }
   }

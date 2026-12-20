@@ -47,6 +47,23 @@ export interface UseSendTransactionOptions {
   confirmationDelayMs?: number;
 }
 
+export type SendNetwork = NonNullable<UseSendTransactionOptions['network']>;
+
+const EXPLORER_TX_BASE_URLS: Record<SendNetwork, string | null> = {
+  mainnet: 'https://stellar.expert/explorer/public/tx',
+  testnet: 'https://stellar.expert/explorer/testnet/tx',
+  futurenet: 'https://stellar.expert/explorer/futurenet/tx',
+  local: null,
+};
+
+export function getExplorerTxUrl(hash: string, network: SendNetwork = 'testnet'): string | null {
+  if (!hash || hash.startsWith('demo-')) {
+    return null;
+  }
+  const baseUrl = EXPLORER_TX_BASE_URLS[network];
+  return baseUrl ? `${baseUrl}/${hash}` : null;
+}
+
 interface SendTransactionState {
   loading: boolean;
   error: Error | null;

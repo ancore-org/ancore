@@ -2,6 +2,7 @@
  * Unit tests for indexerActivityAdapter.
  */
 
+import { detectErrorKind } from '../errorTypes';
 import { createIndexerActivityAdapter } from '../indexerActivityAdapter';
 
 // Mock fetch globally
@@ -207,19 +208,24 @@ describe('createIndexerActivityAdapter', () => {
     });
   });
 
-  it('should throw error on non-ok response', async () => {
+  it('should classify a non-ok response by its HTTP status', async () => {
     (global.fetch as jest.Mock).mockResolvedValueOnce({
       ok: false,
-      status: 500,
-      statusText: 'Internal Server Error',
-      text: async () => 'Database connection failed',
+      status: 503,
+      statusText: 'Service Unavailable',
+      text: async () => 'Upstream network timeout',
     });
 
     const adapter = createIndexerActivityAdapter(baseUrl, accountId);
+    const result = await adapter
+      .fetchTransactionPage({ cursor: null, pageSize: 20 })
+      .catch(detectErrorKind);
 
-    await expect(adapter.fetchTransactionPage({ cursor: null, pageSize: 20 })).rejects.toThrow(
-      'Indexer API error: 500 Internal Server Error - Database connection failed'
-    );
+    expect(result).toEqual({
+      kind: 'server',
+      statusCode: 503,
+      message: 'Indexer API error: 503 Service Unavailable - Upstream network timeout',
+    });
   });
 
   it('should throw error on network failure', async () => {

@@ -1,5 +1,9 @@
 import { Request, Response } from 'express';
+import request from 'supertest';
+import type { Express } from 'express';
 import { draftIntentRateLimiter, _resetRateLimitStore } from '../src/middleware/rate-limiter';
+import { createApp } from '../src/server';
+import { VALID_ACCOUNT_ID, VALID_ADDRESS } from '../src/__tests__/fixtures/addresses';
 
 describe('draftIntentRateLimiter', () => {
   beforeEach(() => {
@@ -80,5 +84,79 @@ describe('draftIntentRateLimiter', () => {
     draftIntentRateLimiter(freshIp.req, freshIp.res, freshIp.next);
     expect(freshIp.next).toHaveBeenCalled();
     expect(freshIp.res.status).not.toHaveBeenCalled();
+  });
+});
+
+describe('draftIntentRateLimiter proxy client addressing', () => {
+  const TEST_API_KEY = 'test-api-key';
+  const originalApiKey = process.env['AI_AGENT_API_KEY'];
+  const previousTrustProxy = process.env['TRUST_PROXY_HOPS'];
+
+  const validBody = {
+    prompt: `Send 10 XLM to ${VALID_ADDRESS}`,
+    accountId: VALID_ACCOUNT_ID,
+  };
+
+  function postDraftIntent(app: Express, forwardedFor: string) {
+    return request(app)
+      .post('/agent/draft-intent')
+      .set('x-api-key', TEST_API_KEY)
+      .set('X-Forwarded-For', forwardedFor)
+      .send(validBody);
+  }
+
+  beforeEach(() => {
+    process.env['AI_AGENT_API_KEY'] = TEST_API_KEY;
+    _resetRateLimitStore();
+    delete process.env['TRUST_PROXY_HOPS'];
+  });
+
+  afterAll(() => {
+    if (originalApiKey === undefined) {
+      delete process.env['AI_AGENT_API_KEY'];
+    } else {
+      process.env['AI_AGENT_API_KEY'] = originalApiKey;
+    }
+
+    if (previousTrustProxy === undefined) {
+      delete process.env['TRUST_PROXY_HOPS'];
+    } else {
+      process.env['TRUST_PROXY_HOPS'] = previousTrustProxy;
+    }
+  });
+
+  it('gives clients behind a trusted proxy separate buckets', async () => {
+    process.env['TRUST_PROXY_HOPS'] = '1';
+    const app = createApp();
+
+    for (let i = 0; i < 60; i += 1) {
+      const res = await postDraftIntent(app, '203.0.113.10');
+      expect(res.status).toBe(200);
+    }
+
+    const blocked = await postDraftIntent(app, '203.0.113.10');
+    expect(blocked.status).toBe(429);
+
+    const otherClient = await postDraftIntent(app, '203.0.113.11');
+    expect(otherClient.status).toBe(200);
+  }, 30000);
+
+  it('ignores X-Forwarded-For when trust proxy is not configured', async () => {
+    const app = createApp();
+
+    for (let i = 0; i < 60; i += 1) {
+      const res = await postDraftIntent(app, '203.0.113.10');
+      expect(res.status).toBe(200);
+    }
+
+    const differentForwardedClient = await postDraftIntent(app, '203.0.113.11');
+    expect(differentForwardedClient.status).toBe(429);
+  }, 30000);
+
+  it('treats invalid TRUST_PROXY_HOPS values as disabled', () => {
+    process.env['TRUST_PROXY_HOPS'] = 'not-a-number';
+    const app = createApp();
+
+    expect(app.get('trust proxy')).toBe(false);
   });
 });

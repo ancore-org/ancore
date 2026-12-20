@@ -26,6 +26,7 @@ import { mapSimulationError } from './mapSimulationError';
 import { mapSubmissionError } from './mapSubmissionError';
 import { recordSubmitLatency, relaySubmissionDuration } from '../metrics';
 import { rootLogger } from '../logging';
+import { INTERNAL_STORAGE_ERROR } from '../utils/errorSanitizer';
 
 const SIGNED_TX_PARAMETER = 'signedTransactionXdr';
 const startTime = Date.now();
@@ -110,10 +111,30 @@ export class RelayService implements RelayServiceContract {
           try {
             await this.nonceStore.assertFresh(request.sessionKey, request.nonce);
           } catch (err) {
-            const message = err instanceof Error ? err.message : 'Nonce already used';
-            const error: RelayError = { code: RelayErrorCodes.NONCE_REPLAY, message };
-            logNonceReplay(request, options?.clientIp);
-            span.setStatus({ code: SpanStatusCode.ERROR, message });
+            const rawMessage = err instanceof Error ? err.message : String(err);
+            if (rawMessage === 'Nonce already used') {
+              const error: RelayError = { code: RelayErrorCodes.NONCE_REPLAY, message: rawMessage };
+              logNonceReplay(request, options?.clientIp);
+              span.setStatus({ code: SpanStatusCode.ERROR, message: rawMessage });
+              span.setAttribute('error.code', error.code);
+              return { valid: false, error };
+            }
+            rootLogger.error(
+              {
+                event: 'NONCE_STORAGE_ERROR',
+                sessionKey: redactAuditSessionKey(request.sessionKey),
+                nonce: request.nonce,
+                clientIp: options?.clientIp,
+                error: rawMessage,
+              },
+              'Nonce storage check failed'
+            );
+            const error: RelayError = {
+              code: RelayErrorCodes.INTERNAL_ERROR,
+              message: INTERNAL_STORAGE_ERROR,
+            };
+            span.recordException(err instanceof Error ? err : new Error(rawMessage));
+            span.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
             span.setAttribute('error.code', error.code);
             return { valid: false, error };
           }

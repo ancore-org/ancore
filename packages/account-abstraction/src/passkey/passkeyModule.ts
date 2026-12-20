@@ -231,33 +231,55 @@ function parseDerSignature(derSig: ArrayBuffer): { r: Uint8Array; s: Uint8Array 
   const b = new Uint8Array(derSig);
   let offset = 0;
 
-  if (b[offset++] !== 0x30) {
+  if (b.length < 2 || b[offset++] !== 0x30) {
     throw new PasskeySigningError('DER signature: expected SEQUENCE (0x30)');
   }
 
   // Skip sequence length (short or long form).
-  if (b[offset] & 0x80) {
-    offset += (b[offset] & 0x7f) + 1;
+  const lengthByte = b[offset++];
+  let sequenceEnd: number;
+  if (lengthByte & 0x80) {
+    const lengthBytes = lengthByte & 0x7f;
+    if (lengthBytes === 0 || offset + lengthBytes > b.length) {
+      throw new PasskeySigningError('DER signature: invalid SEQUENCE length');
+    }
+    let sequenceLength = 0;
+    for (let i = 0; i < lengthBytes; i++) {
+      sequenceLength = sequenceLength * 256 + b[offset++];
+    }
+    sequenceEnd = offset + sequenceLength;
   } else {
-    offset++;
+    sequenceEnd = offset + lengthByte;
+  }
+  if (sequenceEnd > b.length) {
+    throw new PasskeySigningError('DER signature: SEQUENCE length exceeds signature length');
   }
 
-  if (b[offset++] !== 0x02) {
+  if (offset + 2 > sequenceEnd || b[offset++] !== 0x02) {
     throw new PasskeySigningError('DER signature: expected INTEGER for r');
   }
   const rLen = b[offset++];
+  if (rLen === 0 || offset + rLen > sequenceEnd) {
+    throw new PasskeySigningError('DER signature: r length exceeds signature length');
+  }
   let r = b.slice(offset, offset + rLen);
   offset += rLen;
 
-  if (b[offset++] !== 0x02) {
+  if (offset + 2 > sequenceEnd || b[offset++] !== 0x02) {
     throw new PasskeySigningError('DER signature: expected INTEGER for s');
   }
   const sLen = b[offset++];
+  if (sLen === 0 || offset + sLen > sequenceEnd) {
+    throw new PasskeySigningError('DER signature: s length exceeds signature length');
+  }
   let s = b.slice(offset, offset + sLen);
 
   // Strip DER sign-padding zero.
   if (r.length === 33 && r[0] === 0x00) r = r.slice(1);
   if (s.length === 33 && s[0] === 0x00) s = s.slice(1);
+  if (r.length > 32 || s.length > 32) {
+    throw new PasskeySigningError('DER signature: integer exceeds 32 bytes');
+  }
 
   const rFixed = new Uint8Array(32);
   const sFixed = new Uint8Array(32);

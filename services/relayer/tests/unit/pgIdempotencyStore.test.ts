@@ -105,4 +105,46 @@ describe('PgIdempotencyStore', () => {
       expect.stringContaining('DELETE FROM idempotency_keys WHERE expires_at <= NOW()')
     );
   });
+
+  it('persists and restores requestHash with the response body', async () => {
+    const pool = {
+      query: jest
+        .fn()
+        .mockResolvedValueOnce({ rows: [], rowCount: 1 })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              status_code: 200,
+              body: JSON.stringify({
+                __relayerIdempotency: true,
+                body: { success: true },
+                requestHash: 'abc123',
+              }),
+              expires_at: new Date(Date.now() + 60_000),
+            },
+          ],
+          rowCount: 1,
+        }),
+    };
+    const store = new PgIdempotencyStore(pool as never);
+
+    await store.set('k-hash', {
+      statusCode: 200,
+      body: { success: true },
+      requestHash: 'abc123',
+    });
+    const storedJson = pool.query.mock.calls[0][1][2] as string;
+    expect(JSON.parse(storedJson)).toEqual({
+      __relayerIdempotency: true,
+      body: { success: true },
+      requestHash: 'abc123',
+    });
+
+    const result = await store.get('k-hash');
+    expect(result).toEqual({
+      statusCode: 200,
+      body: { success: true },
+      requestHash: 'abc123',
+    });
+  });
 });

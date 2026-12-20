@@ -57,6 +57,16 @@ impl CheckpointStore for PostgresCheckpointStore {
 
 // ── Repository helpers ──────────────────────────────────────────────────────────
 
+/// Decode a persisted ledger sequence into the `u32` used by [`Checkpoint`].
+///
+/// A decode failure or an out-of-range value must fail loudly: silently
+/// falling back to 0 would replay ingestion from genesis.
+fn decode_ledger_seq(value: Result<i64, sqlx::Error>) -> anyhow::Result<u32> {
+    let raw = value.context("decode checkpoint ledger sequence")?;
+    u32::try_from(raw)
+        .with_context(|| format!("checkpoint ledger sequence {raw} is out of range for u32"))
+}
+
 /// Load the current checkpoint for `stream`, returning `None` if no checkpoint
 /// exists yet (i.e. first run).
 pub async fn load(db: &PgPool, stream: &str) -> anyhow::Result<Option<Checkpoint>> {
@@ -66,9 +76,15 @@ pub async fn load(db: &PgPool, stream: &str) -> anyhow::Result<Option<Checkpoint
         .await
         .context("load checkpoint")?;
 
-    Ok(row.map(|r| Checkpoint {
+    let Some(row) = row else {
+        return Ok(None);
+    };
+
+    let last_ledger_seq = decode_ledger_seq(row.try_get::<i64, _>("last_ledger_seq"))?;
+
+    Ok(Some(Checkpoint {
         stream: stream.to_owned(),
-        last_ledger_seq: r.try_get::<i64, _>("last_ledger_seq").unwrap_or(0) as u32,
+        last_ledger_seq,
     }))
 }
 
@@ -193,6 +209,39 @@ mod tests {
         store.save(&cp).await.unwrap();
         let loaded = store.load("main").await.unwrap().unwrap();
         assert_eq!(loaded, cp);
+    }
+
+    #[test]
+    fn decode_ledger_seq_rejects_decode_errors_instead_of_zero() {
+        let error = decode_ledger_seq(Err(sqlx::Error::ColumnNotFound("last_ledger_seq".into())))
+            .expect_err("decode error must not become ledger 0");
+
+        assert!(error
+            .to_string()
+            .contains("decode checkpoint ledger sequence"));
+    }
+
+    #[test]
+    fn decode_ledger_seq_rejects_values_above_u32_max() {
+        let value = i64::from(u32::MAX) + 1;
+        let error = decode_ledger_seq(Ok(value)).expect_err("2^32 must be rejected");
+
+        assert!(error.to_string().contains("out of range for u32"));
+    }
+
+    #[test]
+    fn decode_ledger_seq_rejects_negative_values() {
+        assert!(decode_ledger_seq(Ok(-1)).is_err());
+    }
+
+    #[test]
+    fn decode_ledger_seq_accepts_valid_range() {
+        assert_eq!(decode_ledger_seq(Ok(0)).unwrap(), 0);
+        assert_eq!(decode_ledger_seq(Ok(42)).unwrap(), 42);
+        assert_eq!(
+            decode_ledger_seq(Ok(i64::from(u32::MAX))).unwrap(),
+            u32::MAX
+        );
     }
 
     mod postgres_integration {

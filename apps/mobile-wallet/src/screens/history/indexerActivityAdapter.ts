@@ -191,8 +191,11 @@ export function createIndexerActivityAdapter(
 
       if (!activityResponse.ok) {
         const errorText = await activityResponse.text().catch(() => 'Unknown error');
-        throw new Error(
-          `Indexer API error: ${activityResponse.status} ${activityResponse.statusText} - ${errorText}`
+        throw Object.assign(
+          new Error(
+            `Indexer API error: ${activityResponse.status} ${activityResponse.statusText} - ${errorText}`
+          ),
+          { status: activityResponse.status }
         );
       }
 

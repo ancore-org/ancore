@@ -212,6 +212,7 @@ export {
 
 // Secure Storage
 export {
+  InvalidPasswordError,
   SecureStorageManager,
   type SecureStorageManagerOptions,
 } from './storage/secure-storage-manager';

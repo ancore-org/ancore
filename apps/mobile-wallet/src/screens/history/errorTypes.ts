@@ -6,6 +6,8 @@ export type HistoryError = {
   statusCode?: number;
 };
 
+const httpStatusPattern = /\b(?:http|status(?: code)?|server returned)\b:?\s*(\d{3})\b(?!\.\d)/;
+
 /**
  * Detects error type from adapter failure
  * - Network errors: connection failures, timeouts
@@ -16,6 +18,23 @@ export type HistoryError = {
 export const detectErrorKind = (error: unknown): HistoryError => {
   if (error instanceof Error) {
     const message = error.message.toLowerCase();
+
+    // Read the response status first, since the response body can mention network failures.
+    // Custom adapters may only provide a message with an HTTP status.
+    const statusCode =
+      'status' in error ? error.status : Number(message.match(httpStatusPattern)?.[1]);
+    if (
+      typeof statusCode === 'number' &&
+      Number.isInteger(statusCode) &&
+      statusCode >= 400 &&
+      statusCode <= 599
+    ) {
+      return {
+        kind: 'server',
+        message: error.message,
+        statusCode,
+      };
+    }
 
     // Network errors
     if (
@@ -43,20 +62,6 @@ export const detectErrorKind = (error: unknown): HistoryError => {
         kind: 'configuration',
         message: error.message,
       };
-    }
-
-    // Server errors (4xx/5xx)
-    // Anchor regex to word boundaries to prevent matching amounts like '100 XLM'
-    const statusMatch = message.match(/\b(\d{3})\b/);
-    if (statusMatch) {
-      const statusCode = parseInt(statusMatch[1], 10);
-      if (statusCode >= 400) {
-        return {
-          kind: 'server',
-          message: error.message,
-          statusCode,
-        };
-      }
     }
   }
 

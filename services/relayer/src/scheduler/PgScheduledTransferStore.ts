@@ -44,6 +44,7 @@ function rowToTransfer(row: Record<string, unknown>): ScheduledTransfer {
     lastExecutionAt: row.last_execution_at
       ? (row.last_execution_at as Date).toISOString()
       : undefined,
+    failureReason: row.failure_reason ? (row.failure_reason as string) : undefined,
   };
 }
 
@@ -135,7 +136,7 @@ export class PgScheduledTransferStore {
     id: string,
     patch: Pick<
       ScheduledTransfer,
-      'status' | 'nextRunAt' | 'lastExecutionAt' | 'consecutiveFailures'
+      'status' | 'nextRunAt' | 'lastExecutionAt' | 'consecutiveFailures' | 'failureReason'
     >
   ): Promise<ScheduledTransfer | undefined> {
     const result = await this.pool.query<Record<string, unknown>>(
@@ -144,14 +145,16 @@ export class PgScheduledTransferStore {
            next_run_at = $2,
            last_execution_at = $3,
            consecutive_failures = $4,
+           failure_reason = $5,
            updated_at = NOW()
-       WHERE id = $5
+       WHERE id = $6
        RETURNING *`,
       [
         patch.status,
         new Date(patch.nextRunAt),
         patch.lastExecutionAt ? new Date(patch.lastExecutionAt) : null,
         patch.consecutiveFailures,
+        patch.failureReason ?? null,
         id,
       ]
     );

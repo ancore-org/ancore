@@ -48,6 +48,9 @@ describe('wallet-shared / networks (#1450, #1452)', () => {
     expect(() => getNetworkConfig('unknown-network' as StellarNetwork)).toThrow(
       'Unknown network: unknown-network'
     );
+    expect(() => getNetworkConfig('constructor' as StellarNetwork)).toThrow(
+      'Unknown network: constructor'
+    );
   });
 
   it('resolves endpoints via resolveNetworkEndpoint with override support', () => {
@@ -65,6 +68,18 @@ describe('wallet-shared / networks (#1450, #1452)', () => {
 
     const customHorizon = 'https://custom-horizon.example.com';
     expect(resolveNetworkEndpoint('mainnet', 'horizon', customHorizon)).toBe(customHorizon);
+  });
+
+  it('rejects endpoint overrides that are not http or https URLs', () => {
+    expect(() => resolveNetworkEndpoint('testnet', 'rpc', 'javascript:alert(1)')).toThrow(
+      'Unsupported network endpoint override URL: javascript:alert(1)'
+    );
+    expect(() => resolveNetworkEndpoint('mainnet', 'horizon', 'file:///tmp/horizon')).toThrow(
+      'Unsupported network endpoint override URL: file:///tmp/horizon'
+    );
+    expect(() => resolveNetworkEndpoint('testnet', 'rpc', 'not-a-url')).toThrow(
+      'Invalid network endpoint override URL: not-a-url'
+    );
   });
 
   it('generates consistent allowlist storage keys', () => {

@@ -154,7 +154,7 @@ export function createApp(
 
   app.use(
     createIpRateLimiterMiddleware({
-      skip: (req) => req.path === '/health' || req.path === '/metrics',
+      skip: (req) => req.path === '/health',
     })
   );
 
@@ -244,7 +244,7 @@ export function createApp(
   app.post('/relay/validate', auth, contentTypeGuard, relayLimiter, validate, validateHandler);
   app.get('/relay/status', statusLimiter, healthHandler);
   app.get('/health', healthRouteLimiter, healthHandler);
-  app.get('/metrics', (_req, res) => {
+  app.get('/metrics', auth, (_req, res) => {
     res.set('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
     res.send(renderPrometheusMetrics());
   });

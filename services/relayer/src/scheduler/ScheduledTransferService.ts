@@ -149,10 +149,11 @@ export class ScheduledTransferService {
 
       if (transfer.frequency === 'once') {
         await this.store.updateAfterExecution(transfer.id, {
-          status: 'completed',
+          status: 'failed',
           nextRunAt: transfer.nextRunAt,
           lastExecutionAt: executedAt,
           consecutiveFailures,
+          failureReason: response.error?.message,
         });
         return;
       }
@@ -163,6 +164,7 @@ export class ScheduledTransferService {
           nextRunAt: transfer.nextRunAt,
           lastExecutionAt: executedAt,
           consecutiveFailures,
+          failureReason: response.error?.message,
         });
 
         schedulerMaxFailuresReached.inc();
