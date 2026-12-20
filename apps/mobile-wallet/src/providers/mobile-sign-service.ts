@@ -67,14 +67,37 @@ export function createVaultSignService(options: CreateVaultSignServiceOptions = 
         throw new Error('Invalid auth entry XDR');
       }
 
-      const kp = await getSigningKeypair();
-      const networkId = stellarHash(Buffer.from(networkPassphrase));
-      const entryBytes = entry.toXDR();
-      const payload = Buffer.concat([networkId, entryBytes]);
-      const signatureHash = stellarHash(payload);
-      const signature = kp.sign(signatureHash);
+      if (entry.credentials().switch().name !== 'sorobanCredentialsAddress') {
+        throw new Error('Only address-based authorization entries can be signed here');
+      }
 
-      return { signedAuthEntry: Buffer.from(signature).toString('base64') };
+      const kp = await getSigningKeypair();
+      const addressCredentials = entry.credentials().address();
+      const preimage = xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
+        new xdr.HashIdPreimageSorobanAuthorization({
+          networkId: stellarHash(Buffer.from(networkPassphrase)),
+          nonce: addressCredentials.nonce(),
+          signatureExpirationLedger: addressCredentials.signatureExpirationLedger(),
+          invocation: entry.rootInvocation(),
+        })
+      );
+      const signature = kp.sign(stellarHash(preimage.toXDR()));
+      addressCredentials.signature(
+        xdr.ScVal.scvVec([
+          xdr.ScVal.scvMap([
+            new xdr.ScMapEntry({
+              key: xdr.ScVal.scvSymbol('public_key'),
+              val: xdr.ScVal.scvBytes(kp.rawPublicKey()),
+            }),
+            new xdr.ScMapEntry({
+              key: xdr.ScVal.scvSymbol('signature'),
+              val: xdr.ScVal.scvBytes(signature),
+            }),
+          ]),
+        ])
+      );
+
+      return { signedAuthEntry: entry.toXDR('base64') };
     },
   };
 }

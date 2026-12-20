@@ -8,8 +8,12 @@
 
 import { webcrypto } from 'crypto';
 import { Keypair } from '@stellar/stellar-sdk';
+import { createAccountPersistence, importWallet } from '@ancore/core-sdk';
 
-import { persistOnboardedWallet } from '../../onboarding/persist-wallet';
+import {
+  migrateOnboardedWalletKeyMaterial,
+  persistOnboardedWallet,
+} from '../../onboarding/persist-wallet';
 import { MemorySecureStoreAdapter } from '../../storage';
 import { getSigningKeypair } from '../signing-key';
 import { getSharedStorageManager, resetSharedStorageManagerForTests } from '../storage-manager';
@@ -137,17 +141,36 @@ describe('getSigningKeypair (#1841)', () => {
       expect(records?.primary.metadata.address).toBe(KNOWN_PUBLIC_KEY);
     });
 
-    // Known bug — signing-key storage mismatch. Onboarding writes a
-    // password-encrypted mnemonic under `vault_accounts`, but getSigningKeypair
-    // reads a plaintext key from `account`, so a freshly onboarded wallet
-    // cannot sign. `it.failing` passes while the bug exists; once the storage
-    // paths agree, it starts failing: change it to `it` at that point.
-    it.failing('signs with the onboarded account after onboarding', async () => {
+    it('signs with the onboarded account after onboarding', async () => {
       resetSharedStorageManagerForTests(adapter);
       await persistOnboardedWallet({ mnemonic: KNOWN_MNEMONIC, password: PASSWORD });
 
       const keypair = await getSigningKeypair();
 
+      expect(keypair.publicKey()).toBe(KNOWN_PUBLIC_KEY);
+    });
+
+    it('migrates existing password-encrypted onboarding key material before signing', async () => {
+      const manager = await seedVault(adapter);
+      const wallet = await importWallet({ mnemonic: KNOWN_MNEMONIC, password: PASSWORD });
+      const accountPersistence = createAccountPersistence(manager);
+      await accountPersistence.persistAccount({
+        id: 'primary',
+        address: wallet.publicKey,
+        label: 'Ancore Wallet',
+        keyMaterial: JSON.stringify(wallet.encryptedMnemonic),
+        accountPayload: {
+          publicKey: wallet.publicKey,
+          contractId: wallet.contractId,
+          accountIndex: wallet.accountIndex,
+        },
+      });
+
+      await migrateOnboardedWalletKeyMaterial(PASSWORD);
+
+      const account = await accountPersistence.loadAccount('primary');
+      expect(account?.secret.keyMaterial).toBe(KNOWN_MNEMONIC);
+      const keypair = await getSigningKeypair();
       expect(keypair.publicKey()).toBe(KNOWN_PUBLIC_KEY);
     });
   });

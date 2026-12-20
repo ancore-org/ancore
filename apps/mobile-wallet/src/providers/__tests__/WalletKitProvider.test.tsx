@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { WalletKitProvider, useWalletConnect } from '../WalletKitProvider';
 import { SessionTypes } from '@walletconnect/types';
 
@@ -370,5 +370,67 @@ describe('WalletKitProvider', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.queryByTestId('sign-xdr-sheet')).not.toBeInTheDocument();
+  });
+
+  it('queues signXDR approvals and responds to each request in order', async () => {
+    const mockWalletKit = createMockWalletKit() as any;
+    const session = {
+      topic: 'topic-queue',
+      peer: { metadata: { name: 'Queue dApp', url: 'https://queue.example' } },
+      namespaces: {},
+    };
+    mockWalletKit.getActiveSessions.mockReturnValue({ 'topic-queue': session });
+
+    render(
+      <WalletKitProvider projectId="test-project-id" walletKitInstance={mockWalletKit}>
+        <div>child</div>
+      </WalletKitProvider>
+    );
+
+    const sendSignRequest = (id: number, description: string) => {
+      mockWalletKit.triggerEvent('session_request', {
+        id,
+        topic: 'topic-queue',
+        session,
+        params: {
+          request: {
+            method: 'stellar_signXDR',
+            params: { xdr: 'AAAA', description },
+          },
+        },
+      });
+    };
+
+    sendSignRequest(51, 'First transaction');
+    sendSignRequest(52, 'Second transaction');
+
+    expect(await screen.findByText('First transaction')).toBeInTheDocument();
+    expect(screen.queryByText('Second transaction')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+
+    await waitFor(() => {
+      expect(mockWalletKit.respondSessionRequest).toHaveBeenCalledWith({
+        topic: 'topic-queue',
+        response: {
+          id: 51,
+          jsonrpc: '2.0',
+          error: { code: 4001, message: 'User rejected the request' },
+        },
+      });
+    });
+    expect(await screen.findByText('Second transaction')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() => {
+      expect(mockWalletKit.respondSessionRequest).toHaveBeenCalledWith({
+        topic: 'topic-queue',
+        response: {
+          id: 52,
+          jsonrpc: '2.0',
+          result: { signedXdr: 'mock-signed-xdr' },
+        },
+      });
+    });
   });
 });

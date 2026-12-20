@@ -1,4 +1,5 @@
 import { createAccountPersistence, importWallet } from '@ancore/core-sdk';
+import { decryptSecretKey, type EncryptedSecretKeyPayload } from '@ancore/crypto';
 
 import { getSharedStorageManager, unlockSharedStorageManager } from '../security/storage-manager';
 
@@ -10,7 +11,7 @@ export interface PersistOnboardedWalletParams {
 }
 
 /**
- * Encrypts and persists wallet material after onboarding password entry.
+ * Persists wallet material inside the unlocked encrypted vault after onboarding.
  * Uses the shared SecureStorageManager and AccountPersistence from @ancore/core-sdk
  * to support multiple accounts and maintain feature parity with the extension.
  */
@@ -34,19 +35,53 @@ export async function persistOnboardedWallet({
   // Persist account using the new unified API
   const storageManager = getSharedStorageManager();
   const accountPersistence = createAccountPersistence(storageManager);
-  if (!wallet.encryptedMnemonic) {
-    throw new Error('Failed to encrypt mnemonic');
-  }
-
   await accountPersistence.persistAccount({
     id: accountId,
     address: wallet.publicKey,
     label,
-    keyMaterial: JSON.stringify(wallet.encryptedMnemonic),
+    keyMaterial: wallet.mnemonic,
     accountPayload: {
       publicKey: wallet.publicKey,
       contractId: wallet.contractId,
       accountIndex: wallet.accountIndex,
     },
+  });
+}
+
+/** Migrate pre-vault-encryption onboarding records after a successful password unlock. */
+export async function migrateOnboardedWalletKeyMaterial(password: string): Promise<void> {
+  const storageManager = getSharedStorageManager();
+  if (!storageManager.isUnlocked) {
+    throw new Error('Wallet is locked');
+  }
+
+  const accountPersistence = createAccountPersistence(storageManager);
+  const account = await accountPersistence.loadAccount('primary');
+  if (!account) return;
+
+  let payload: unknown;
+  try {
+    payload = JSON.parse(account.secret.keyMaterial);
+  } catch {
+    return;
+  }
+
+  if (
+    !payload ||
+    typeof payload !== 'object' ||
+    !('ciphertext' in payload) ||
+    !('salt' in payload) ||
+    !('iv' in payload)
+  ) {
+    return;
+  }
+
+  const mnemonic = await decryptSecretKey(payload as EncryptedSecretKeyPayload, password);
+  await accountPersistence.persistAccount({
+    id: account.metadata.id,
+    address: account.metadata.address,
+    label: account.metadata.label,
+    keyMaterial: mnemonic,
+    accountPayload: account.secret.accountPayload,
   });
 }

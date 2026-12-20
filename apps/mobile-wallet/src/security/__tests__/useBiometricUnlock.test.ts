@@ -60,7 +60,7 @@ function makeTestHook(
   const storage = makeInMemoryStorage();
   const lockoutManager = new BiometricLockoutManager(storage);
 
-  return renderHook(() =>
+  const hook = renderHook(() =>
     useBiometricUnlock({
       lockoutManager,
       biometricService,
@@ -68,6 +68,7 @@ function makeTestHook(
       onSuccess: jest.fn(),
     })
   );
+  return { ...hook, lockoutManager };
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
@@ -137,7 +138,7 @@ describe('useBiometricUnlock', () => {
 
   it('unlocks via correct password', async () => {
     const biometric = makeBiometricService(null);
-    const { result } = makeTestHook(biometric, makePasswordService('secret'));
+    const { result, lockoutManager } = makeTestHook(biometric, makePasswordService('secret'));
     await waitFor(() => expect(result.current.state.isLoading).toBe(false));
 
     act(() => {
@@ -145,10 +146,14 @@ describe('useBiometricUnlock', () => {
     });
 
     await act(async () => {
+      await result.current.submitPassword('wrong');
+    });
+    await act(async () => {
       await result.current.submitPassword('secret');
     });
 
     expect(result.current.state.phase).toBe('success');
+    expect(lockoutManager.getState().failedAttempts).toBe(0);
   });
 
   it('shows passwordError on wrong password', async () => {
@@ -165,5 +170,30 @@ describe('useBiometricUnlock', () => {
 
     expect(result.current.state.passwordError).not.toBeNull();
     expect(result.current.state.phase).toBe('fallback');
+    expect(result.current.state.attemptsRemaining).toBe(2);
+  });
+
+  it('counts password failures and blocks further attempts during timed lockout', async () => {
+    const passwordService = makePasswordService('secret');
+    const { result } = makeTestHook(makeBiometricService(null), passwordService);
+    await waitFor(() => expect(result.current.state.isLoading).toBe(false));
+
+    act(() => result.current.switchToPasswordFallback());
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await act(async () => {
+        await result.current.submitPassword('wrong');
+      });
+    }
+
+    expect(result.current.state.lockoutSecondsRemaining).toBeGreaterThan(0);
+    expect(result.current.state.passwordError).toMatch(/Try again in/);
+    expect(passwordService.authenticate).toHaveBeenCalledTimes(3);
+
+    await act(async () => {
+      await result.current.submitPassword('secret');
+    });
+
+    expect(passwordService.authenticate).toHaveBeenCalledTimes(3);
+    expect(result.current.state.lockoutSecondsRemaining).toBeGreaterThan(0);
   });
 });
