@@ -1060,7 +1060,7 @@ impl AncoreAccount {
         Ok(())
     }
 
-    /// Check if a session key is active (exists and not expired)
+    /// Check if a session key exists and expires strictly after the current timestamp.
     /// Issue #214: Add is_session_key_active view function
     pub fn is_session_key_active(env: Env, public_key: BytesN<32>) -> bool {
         match Self::get_session_key(env.clone(), public_key) {

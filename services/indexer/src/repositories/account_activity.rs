@@ -2,7 +2,7 @@ use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use lru::LruCache;
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use std::num::NonZeroUsize;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -77,7 +77,7 @@ pub struct InsertActivity {
 /// activity (a worker restart replaying already-processed ledgers, or an
 /// overlapping backfill range) is a no-op rather than a duplicate row.
 /// Returns `None` when the row already existed.
-pub async fn insert_activity(db: &PgPool, params: &InsertActivity) -> Result<Option<Uuid>> {
+pub async fn insert_activity(db: &mut PgConnection, params: &InsertActivity) -> Result<Option<Uuid>> {
     let (asset_code, asset_issuer) = normalize_asset(params.asset.as_deref());
 
     let id = Uuid::new_v4();
@@ -101,7 +101,7 @@ pub async fn insert_activity(db: &PgPool, params: &InsertActivity) -> Result<Opt
     .bind(params.ledger_seq)
     .bind(params.created_at)
     .bind(&params.metadata)
-    .fetch_optional(db)
+    .fetch_optional(&mut *db)
     .await?;
 
     // A successful ingest write advances the checkpoint, so cached reads are stale.
@@ -373,8 +373,19 @@ pub async fn get_account_activity(
     }
 
     if let Some(ref asset) = filter.asset {
-        query.push(" AND asset = ");
-        query.push_bind(asset);
+        let (asset_code, asset_issuer) = if asset == "native" {
+            ("XLM", None)
+        } else if let Some((code, issuer)) = asset.split_once(':') {
+            (code, Some(issuer))
+        } else {
+            (asset.as_str(), None)
+        };
+        query.push(" AND asset_code = ");
+        query.push_bind(asset_code);
+        if let Some(issuer) = asset_issuer {
+            query.push(" AND asset_issuer = ");
+            query.push_bind(issuer);
+        }
     }
 
     if let Some(ref counterparty) = filter.counterparty {

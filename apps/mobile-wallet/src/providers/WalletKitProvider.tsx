@@ -324,7 +324,11 @@ export const WalletKitProvider: React.FC<WalletKitProviderProps> = ({
         return;
       }
 
-      if (method === 'stellar_signXDR' || method === 'stellar_signAndSubmitXDR') {
+      if (
+        method === 'stellar_signXDR' ||
+        method === 'stellar_signAndSubmitXDR' ||
+        method === 'stellar_signMessage'
+      ) {
         try {
           const request = parseSignXdrRequest({
             id: event.id,
