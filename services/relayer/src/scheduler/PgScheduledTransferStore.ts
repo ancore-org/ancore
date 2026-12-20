@@ -20,7 +20,8 @@ import type {
   ScheduledTransferStatus,
 } from './types';
 
-const LEASE_TTL_MS = 30_000; // 30 s; must exceed max relay round-trip time
+export const LEASE_TTL_MS = 30_000; // 30 s; must exceed max relay round-trip time
+export const LEASE_RENEWAL_INTERVAL_MS = 10_000; // Renew lease well before TTL expiry
 
 function rowToTransfer(row: Record<string, unknown>): ScheduledTransfer {
   return {
@@ -148,6 +149,13 @@ export class PgScheduledTransferStore {
            failure_reason = $5,
            updated_at = NOW()
        WHERE id = $6
+         AND EXISTS (
+           SELECT 1
+           FROM scheduled_transfer_leases
+           WHERE transfer_id = $6
+             AND worker_id = $7
+             AND expires_at > NOW()
+         )
        RETURNING *`,
       [
         patch.status,
@@ -156,6 +164,7 @@ export class PgScheduledTransferStore {
         patch.consecutiveFailures,
         patch.failureReason ?? null,
         id,
+        this.workerId,
       ]
     );
     return result.rows[0] ? rowToTransfer(result.rows[0]) : undefined;
@@ -183,19 +192,36 @@ export class PgScheduledTransferStore {
    * Returns true if this worker now holds the lease.
    */
   async tryAcquireLease(id: string): Promise<boolean> {
-    const expiresAt = new Date(Date.now() + LEASE_TTL_MS);
     const result = await this.pool.query(
       `INSERT INTO scheduled_transfer_leases (transfer_id, worker_id, expires_at)
-       VALUES ($1, $2, $3)
+       VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 millisecond'))
        ON CONFLICT (transfer_id) DO UPDATE
          SET worker_id = EXCLUDED.worker_id,
              acquired_at = NOW(),
-             expires_at = EXCLUDED.expires_at
+             expires_at = NOW() + ($3 * INTERVAL '1 millisecond')
          WHERE scheduled_transfer_leases.expires_at < NOW()
        RETURNING worker_id`,
-      [id, this.workerId, expiresAt]
+      [id, this.workerId, LEASE_TTL_MS]
     );
     // If the INSERT/UPDATE succeeded and we own the row, we got the lease
+    if (!result.rowCount || result.rowCount === 0) return false;
+    return (result.rows[0] as { worker_id: string }).worker_id === this.workerId;
+  }
+
+  /**
+   * Extend the active lease held by this worker using the database clock so
+   * a slow relay execution does not lose its lease mid-flight.
+   */
+  async renewLease(id: string): Promise<boolean> {
+    const result = await this.pool.query(
+      `UPDATE scheduled_transfer_leases
+       SET expires_at = NOW() + ($3 * INTERVAL '1 millisecond')
+       WHERE transfer_id = $1
+         AND worker_id = $2
+         AND expires_at > NOW()
+       RETURNING worker_id`,
+      [id, this.workerId, LEASE_TTL_MS]
+    );
     if (!result.rowCount || result.rowCount === 0) return false;
     return (result.rows[0] as { worker_id: string }).worker_id === this.workerId;
   }
@@ -210,6 +236,10 @@ export class PgScheduledTransferStore {
   // Compatibility shims for ScheduledTransferService (which uses the in-memory version)
   tryAcquireProcessing(id: string): Promise<boolean> {
     return this.tryAcquireLease(id);
+  }
+
+  renewProcessing(id: string): Promise<boolean> {
+    return this.renewLease(id);
   }
 
   releaseProcessing(id: string): Promise<void> {
