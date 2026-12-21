@@ -14,6 +14,7 @@ import type {
   CreateScheduledTransferInput,
   ScheduledTransfer,
   ScheduledTransferExecutionLog,
+  ScheduledTransferExecutionPatch,
 } from './types';
 
 const MAX_CONSECUTIVE_FAILURES = 5;
@@ -130,8 +131,10 @@ export class ScheduledTransferService {
       }
 
       try {
-        await this.executeTransfer(transfer, now);
-        processed++;
+        const executed = await this.executeTransfer(transfer, now);
+        if (executed) {
+          processed++;
+        }
       } catch (err) {
         // A single transfer must not abort the whole scheduler pass; otherwise
         // one persistently failing transfer blocks every later due transfer.
@@ -151,10 +154,35 @@ export class ScheduledTransferService {
     return processed;
   }
 
-  private async executeTransfer(transfer: ScheduledTransfer, now: Date): Promise<void> {
+  private async executeTransfer(transfer: ScheduledTransfer, now: Date): Promise<boolean> {
     const approvedNonce = transfer.relayPayload.nonce;
     const priorExecutions = await this.store.listExecutions(transfer.id);
+    const hasPending =
+      priorExecutions.some((entry) => entry.outcome === 'pending') ||
+      ('hasPendingExecution' in this.store && typeof this.store.hasPendingExecution === 'function'
+        ? await this.store.hasPendingExecution(transfer.id)
+        : false);
+
+    if (hasPending) {
+      rootLogger.warn(
+        {
+          scheduledTransferId: transfer.id,
+        },
+        'skipping scheduled transfer with pending execution'
+      );
+      return false;
+    }
+
     const nonce = approvedNonce + priorExecutions.length;
+    const pendingExecution = await this.store.appendExecution({
+      id: randomUUID(),
+      scheduledTransferId: transfer.id,
+      executedAt: now.toISOString(),
+      outcome: 'pending',
+      nonce,
+    });
+    const pendingExecutionId = pendingExecution?.id;
+
     const relayRequest: RelayExecuteRequest = {
       sessionKey: transfer.relayPayload.sessionKey,
       operation: transfer.relayPayload.operation,
@@ -179,44 +207,56 @@ export class ScheduledTransferService {
     );
     const executedAt = now.toISOString();
 
-    const log: ScheduledTransferExecutionLog = {
-      id: randomUUID(),
+    const finalLog: ScheduledTransferExecutionLog = {
+      id: pendingExecutionId ?? randomUUID(),
       scheduledTransferId: transfer.id,
       executedAt,
       outcome: response.success ? 'success' : 'failed',
+      nonce,
       transactionId: response.transactionId,
       error: response.error?.message,
     };
 
-    await this.store.appendExecution(log);
+    const commitExecution = async (patch: ScheduledTransferExecutionPatch): Promise<void> => {
+      if (
+        pendingExecutionId &&
+        'completeExecution' in this.store &&
+        typeof this.store.completeExecution === 'function'
+      ) {
+        await this.store.completeExecution(pendingExecutionId, finalLog, patch);
+      } else {
+        await this.store.appendExecution(finalLog);
+        await this.store.updateAfterExecution(transfer.id, patch);
+      }
+    };
 
     if (!response.success) {
       if (response.error?.code === 'POLICY_DENIED') {
-        await this.store.updateAfterExecution(transfer.id, {
+        await commitExecution({
           status: 'paused',
           nextRunAt: transfer.nextRunAt,
           lastExecutionAt: executedAt,
           consecutiveFailures: transfer.consecutiveFailures,
           failureReason: response.error.message,
         });
-        return;
+        return true;
       }
 
       const consecutiveFailures = transfer.consecutiveFailures + 1;
 
       if (transfer.frequency === 'once') {
-        await this.store.updateAfterExecution(transfer.id, {
+        await commitExecution({
           status: 'failed',
           nextRunAt: transfer.nextRunAt,
           lastExecutionAt: executedAt,
           consecutiveFailures,
           failureReason: response.error?.message,
         });
-        return;
+        return true;
       }
 
       if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
-        await this.store.updateAfterExecution(transfer.id, {
+        await commitExecution({
           status: 'failed',
           nextRunAt: transfer.nextRunAt,
           lastExecutionAt: executedAt,
@@ -238,10 +278,10 @@ export class ScheduledTransferService {
             })
             .catch(() => {});
         }
-        return;
+        return true;
       }
 
-      await this.store.updateAfterExecution(transfer.id, {
+      await commitExecution({
         status: 'active',
         nextRunAt: nextRetryAfter(consecutiveFailures - 1, now),
         lastExecutionAt: executedAt,
@@ -260,7 +300,7 @@ export class ScheduledTransferService {
           })
           .catch(() => {});
       }
-      return;
+      return true;
     }
 
     const nextRunAt = computeNextRunAt(
@@ -271,20 +311,21 @@ export class ScheduledTransferService {
     );
 
     if (nextRunAt) {
-      await this.store.updateAfterExecution(transfer.id, {
+      await commitExecution({
         status: 'active',
         nextRunAt: nextRunAt.toISOString(),
         lastExecutionAt: executedAt,
         consecutiveFailures: 0,
       });
     } else {
-      await this.store.updateAfterExecution(transfer.id, {
+      await commitExecution({
         status: 'completed',
         nextRunAt: transfer.nextRunAt,
         lastExecutionAt: executedAt,
         consecutiveFailures: 0,
       });
     }
+    return true;
   }
 
   private async executeRelayWithLeaseRenewal(

@@ -95,10 +95,16 @@ export interface ScheduledTransferExecutionLog {
   id: string;
   scheduledTransferId: string;
   executedAt: string;
-  outcome: 'success' | 'failed';
+  outcome: 'pending' | 'success' | 'failed';
+  nonce?: number;
   transactionId?: string;
   error?: string;
 }
+
+export type ScheduledTransferExecutionPatch = Pick<
+  ScheduledTransfer,
+  'status' | 'nextRunAt' | 'lastExecutionAt' | 'consecutiveFailures' | 'failureReason'
+>;
 
 export type ScheduleFrequency = z.infer<typeof scheduleFrequencySchema>;
 export type ScheduledTransferStatus = ScheduledTransfer['status'];
