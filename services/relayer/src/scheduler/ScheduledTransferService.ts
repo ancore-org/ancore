@@ -8,7 +8,7 @@ import {
   type PgScheduledTransferStore,
 } from './PgScheduledTransferStore';
 import { computeNextRunAt, isDue } from './schedule-utils';
-import { schedulerMaxFailuresReached } from '../metrics';
+import { schedulerMaxFailuresReached, schedulerNotificationFailures } from '../metrics';
 import { rootLogger } from '../logging/logger';
 import type {
   CreateScheduledTransferInput,
@@ -228,7 +228,11 @@ export class ScheduledTransferService {
 
         // Notify: max failures reached, transfer terminated
         if (this.notifier) {
-          await this.notifier.onMaxFailuresReached(transfer).catch(() => {});
+          await this.notifier
+            .onMaxFailuresReached(transfer)
+            .catch((err) =>
+              this.handleNotificationFailure(transfer.id, 'onMaxFailuresReached', err)
+            );
         }
         if ('recordFailureNotification' in this.store) {
           await (this.store as PgScheduledTransferStore)
@@ -236,7 +240,9 @@ export class ScheduledTransferService {
               consecutiveFailures,
               error: response.error?.message,
             })
-            .catch(() => {});
+            .catch((err) =>
+              this.handleNotificationFailure(transfer.id, 'recordFailureNotification', err)
+            );
         }
         return;
       }
@@ -250,7 +256,9 @@ export class ScheduledTransferService {
 
       // Notify on every consecutive failure (above threshold 1 to avoid noise)
       if (consecutiveFailures > 1 && this.notifier) {
-        await this.notifier.onConsecutiveFailure(transfer, consecutiveFailures).catch(() => {});
+        await this.notifier
+          .onConsecutiveFailure(transfer, consecutiveFailures)
+          .catch((err) => this.handleNotificationFailure(transfer.id, 'onConsecutiveFailure', err));
       }
       if (consecutiveFailures > 1 && 'recordFailureNotification' in this.store) {
         await (this.store as PgScheduledTransferStore)
@@ -258,7 +266,9 @@ export class ScheduledTransferService {
             consecutiveFailures,
             error: response.error?.message,
           })
-          .catch(() => {});
+          .catch((err) =>
+            this.handleNotificationFailure(transfer.id, 'recordFailureNotification', err)
+          );
       }
       return;
     }
@@ -338,5 +348,17 @@ export class ScheduledTransferService {
         clearInterval(renewalTimer);
       }
     }
+  }
+
+  private handleNotificationFailure(transferId: string, operation: string, err: unknown): void {
+    schedulerNotificationFailures.inc();
+    rootLogger.error(
+      {
+        scheduledTransferId: transferId,
+        outcome: 'error',
+        error: err instanceof Error ? err.message : String(err),
+      },
+      `scheduled transfer ${operation} failed`
+    );
   }
 }

@@ -268,12 +268,14 @@ class SimpleGauge {
  * scheduler_job_lag_seconds — seconds between next_run_at and actual execution time.
  * scheduler_consecutive_failures_total — times a transfer accumulated ≥2 consecutive failures.
  * scheduler_max_failures_reached_total — times a transfer reached the max consecutive failure cap.
+ * scheduler_notification_failures_total — times a failure notification or notification-record write failed.
  */
 export const schedulerJobsExecuted = new SimpleCounter();
 export const schedulerJobsSucceeded = new SimpleCounter();
 export const schedulerJobsFailed = new SimpleCounter();
 export const schedulerConsecutiveFailures = new SimpleCounter();
 export const schedulerMaxFailuresReached = new SimpleCounter();
+export const schedulerNotificationFailures = new SimpleCounter();
 
 /** Gauge: sum of lag seconds across all executions in this process lifetime. */
 export const schedulerJobLagSecondsTotal = new SimpleGauge();
@@ -438,6 +440,12 @@ export function renderPrometheusMetrics(): string {
   );
   lines.push('# TYPE scheduler_max_failures_reached_total counter');
   lines.push(`scheduler_max_failures_reached_total ${schedulerMaxFailuresReached.get()}`);
+
+  lines.push(
+    '# HELP scheduler_notification_failures_total Failed scheduler failure notifications and failure-record writes'
+  );
+  lines.push('# TYPE scheduler_notification_failures_total counter');
+  lines.push(`scheduler_notification_failures_total ${schedulerNotificationFailures.get()}`);
 
   lines.push(
     '# HELP scheduler_job_lag_seconds_total Cumulative seconds between next_run_at and actual execution'

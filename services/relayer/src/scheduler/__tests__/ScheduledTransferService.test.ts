@@ -1,7 +1,9 @@
 import { ScheduledTransferStore } from '../ScheduledTransferStore';
-import { ScheduledTransferService } from '../ScheduledTransferService';
+import { ScheduledTransferService, type FailureNotifier } from '../ScheduledTransferService';
 import { RelayService } from '../../services/relayService';
 import { MemoryNonceStore } from '../../store/nonceStore';
+import { rootLogger } from '../../logging/logger';
+import { renderPrometheusMetrics, schedulerNotificationFailures } from '../../metrics';
 
 const VALID_KEY = 'a'.repeat(64);
 const VALID_SIG = 'b'.repeat(128);
@@ -244,5 +246,112 @@ describe('ScheduledTransferService execution safeguards', () => {
     expect(executions[0].outcome).toBe('failed');
     expect(executions[0].error).toContain('additional confirmation');
     expect(() => nonceStore.assertFresh(VALID_KEY, 1)).not.toThrow();
+  });
+
+  it('logs an error and increments the counter when max-failures notification rejects while still committing failed status', async () => {
+    schedulerNotificationFailures.reset();
+    const errorLogSpy = jest.spyOn(rootLogger, 'error').mockImplementation(() => {});
+
+    try {
+      const store = new ScheduledTransferStore();
+      const relayService = {
+        executeRelay: jest.fn().mockResolvedValue({
+          success: false,
+          error: { code: 'INTERNAL_ERROR', message: 'rpc down' },
+          gasUsed: 0,
+        }),
+      };
+      const notifier: FailureNotifier = {
+        onConsecutiveFailure: jest.fn().mockResolvedValue(undefined),
+        onMaxFailuresReached: jest.fn().mockRejectedValue(new Error('webhook 503')),
+      };
+      const service = new ScheduledTransferService(store, relayService as never, notifier);
+      const now = new Date('2026-01-01T00:00:00.000Z');
+      const transfer = await service.create(validBody(now.toISOString(), 'daily'), 'caller-a');
+      // Bring consecutiveFailures to 4 so the next failure hits the cap (5)
+      store.updateAfterExecution(transfer.id, {
+        status: 'active',
+        nextRunAt: now.toISOString(),
+        lastExecutionAt: now.toISOString(),
+        consecutiveFailures: 4,
+      });
+
+      expect(await service.processDueTransfers(now)).toBe(1);
+
+      const updated = store.getById(transfer.id);
+      expect(updated?.status).toBe('failed');
+      expect(updated?.consecutiveFailures).toBe(5);
+
+      expect(errorLogSpy).toHaveBeenCalledTimes(1);
+      expect(errorLogSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          scheduledTransferId: transfer.id,
+          outcome: 'error',
+          error: 'webhook 503',
+        }),
+        expect.stringContaining('onMaxFailuresReached')
+      );
+      expect(schedulerNotificationFailures.get()).toBe(1);
+      expect(renderPrometheusMetrics()).toContain('scheduler_notification_failures_total 1');
+    } finally {
+      errorLogSpy.mockRestore();
+    }
+  });
+
+  it('logs and counts failures from consecutive-failure notifier and store recordFailureNotification', async () => {
+    schedulerNotificationFailures.reset();
+    const errorLogSpy = jest.spyOn(rootLogger, 'error').mockImplementation(() => {});
+
+    try {
+      const baseStore = new ScheduledTransferStore();
+      const recordFailureNotification = jest
+        .fn()
+        .mockRejectedValue(new Error('notification table locked'));
+      const store = Object.assign(baseStore, { recordFailureNotification });
+      const relayService = {
+        executeRelay: jest.fn().mockResolvedValue({
+          success: false,
+          error: { code: 'INTERNAL_ERROR', message: 'temporary failure' },
+          gasUsed: 0,
+        }),
+      };
+      const notifier: FailureNotifier = {
+        onConsecutiveFailure: jest.fn().mockRejectedValue(new Error('smtp refused')),
+        onMaxFailuresReached: jest.fn().mockResolvedValue(undefined),
+      };
+      const service = new ScheduledTransferService(store as never, relayService as never, notifier);
+      const now = new Date('2026-01-01T00:00:00.000Z');
+      const transfer = await service.create(validBody(now.toISOString(), 'daily'), 'caller-a');
+      store.updateAfterExecution(transfer.id, {
+        status: 'active',
+        nextRunAt: now.toISOString(),
+        lastExecutionAt: now.toISOString(),
+        consecutiveFailures: 1,
+      });
+
+      expect(await service.processDueTransfers(now)).toBe(1);
+
+      expect(store.getById(transfer.id)?.consecutiveFailures).toBe(2);
+      expect(errorLogSpy).toHaveBeenCalledTimes(2);
+      expect(errorLogSpy).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          scheduledTransferId: transfer.id,
+          error: 'smtp refused',
+        }),
+        expect.stringContaining('onConsecutiveFailure')
+      );
+      expect(errorLogSpy).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          scheduledTransferId: transfer.id,
+          error: 'notification table locked',
+        }),
+        expect.stringContaining('recordFailureNotification')
+      );
+      expect(schedulerNotificationFailures.get()).toBe(2);
+    } finally {
+      errorLogSpy.mockRestore();
+    }
   });
 });
