@@ -245,4 +245,26 @@ describe('ScheduledTransferService execution safeguards', () => {
     expect(executions[0].error).toContain('additional confirmation');
     expect(() => nonceStore.assertFresh(VALID_KEY, 1)).not.toThrow();
   });
+
+  it('reschedules recurring transfers from previous nextRunAt rather than execution time', async () => {
+    const store = new ScheduledTransferStore();
+    const relayService = {
+      executeRelay: jest.fn().mockResolvedValue({
+        success: true,
+        transactionId: 'tx-daily',
+        gasUsed: 100,
+      }),
+    };
+    const service = new ScheduledTransferService(store, relayService as never);
+    const scheduledAt = '2026-05-01T09:00:00.000Z';
+    const transfer = await service.create(validBody(scheduledAt, 'daily'), 'caller-a');
+
+    // Execute 37 seconds after scheduled time
+    const executedAt = new Date('2026-05-01T09:00:37.000Z');
+    expect(await service.processDueTransfers(executedAt)).toBe(1);
+
+    const updated = store.getById(transfer.id);
+    expect(updated?.nextRunAt).toBe('2026-05-02T09:00:00.000Z');
+    expect(updated?.lastExecutionAt).toBe(executedAt.toISOString());
+  });
 });

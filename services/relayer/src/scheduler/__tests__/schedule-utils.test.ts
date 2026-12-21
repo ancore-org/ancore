@@ -131,4 +131,58 @@ describe('schedule-utils', () => {
       expect(nonLeapFebruary?.toISOString()).toBe('2025-02-28T09:00:00.000Z');
     });
   });
+
+  describe('drift-free anchoring and outage catch-up', () => {
+    it('anchors daily next run on the scheduled time regardless of execution lag', () => {
+      const scheduled = new Date('2026-05-01T09:00:00.000Z');
+      const executedAt = new Date('2026-05-01T09:00:37.000Z');
+      const next = computeNextRunAt(scheduled, 'daily', undefined, scheduled, executedAt);
+      expect(next?.toISOString()).toBe('2026-05-02T09:00:00.000Z');
+    });
+
+    it('anchors weekly next run on the scheduled time regardless of execution lag', () => {
+      const scheduled = new Date('2026-05-01T09:00:00.000Z');
+      const executedAt = new Date('2026-05-01T09:15:42.000Z');
+      const next = computeNextRunAt(scheduled, 'weekly', undefined, scheduled, executedAt);
+      expect(next?.toISOString()).toBe('2026-05-08T09:00:00.000Z');
+    });
+
+    it('anchors monthly next run on the scheduled time regardless of execution lag', () => {
+      const scheduled = new Date('2026-05-01T09:00:00.000Z');
+      const executedAt = new Date('2026-05-01T10:22:11.000Z');
+      const next = computeNextRunAt(scheduled, 'monthly', undefined, scheduled, executedAt);
+      expect(next?.toISOString()).toBe('2026-06-01T09:00:00.000Z');
+    });
+
+    it('catches up past missed daily periods after an outage so nextRunAt is strictly after now', () => {
+      const scheduled = new Date('2026-05-01T09:00:00.000Z');
+      const now = new Date('2026-05-04T09:00:37.000Z'); // 3 days + 37s outage
+      const next = computeNextRunAt(scheduled, 'daily', undefined, scheduled, now);
+      expect(next?.toISOString()).toBe('2026-05-05T09:00:00.000Z');
+      expect(next!.getTime()).toBeGreaterThan(now.getTime());
+    });
+
+    it('catches up past missed weekly periods after an outage', () => {
+      const scheduled = new Date('2026-05-01T09:00:00.000Z');
+      const now = new Date('2026-05-16T09:00:00.000Z'); // > 2 weeks later
+      const next = computeNextRunAt(scheduled, 'weekly', undefined, scheduled, now);
+      expect(next?.toISOString()).toBe('2026-05-22T09:00:00.000Z');
+      expect(next!.getTime()).toBeGreaterThan(now.getTime());
+    });
+
+    it('catches up past missed monthly periods after an outage without losing anchor day', () => {
+      const scheduled = new Date('2025-01-31T09:00:00.000Z');
+      const now = new Date('2025-03-10T09:00:00.000Z');
+      const next = computeNextRunAt(scheduled, 'monthly', undefined, scheduled, now);
+      expect(next?.toISOString()).toBe('2025-03-31T09:00:00.000Z');
+      expect(next!.getTime()).toBeGreaterThan(now.getTime());
+    });
+
+    it('returns null when outage catch-up advances past endAt', () => {
+      const scheduled = new Date('2026-05-01T09:00:00.000Z');
+      const endAt = new Date('2026-05-03T09:00:00.000Z');
+      const now = new Date('2026-05-04T09:00:00.000Z');
+      expect(computeNextRunAt(scheduled, 'daily', endAt, scheduled, now)).toBeNull();
+    });
+  });
 });
