@@ -1,7 +1,7 @@
 use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use crate::error::{ApiError, Result};
@@ -64,7 +64,7 @@ fn decode_cursor(cursor: &str) -> Result<DecodedCursor> {
 /// overlapping backfill range) is a no-op rather than a duplicate row.
 /// Returns `None` when the row already existed.
 pub async fn insert_contract_event(
-    db: &PgPool,
+    db: &mut PgConnection,
     params: &InsertContractEvent,
 ) -> Result<Option<Uuid>> {
     let id = Uuid::new_v4();
@@ -83,7 +83,7 @@ pub async fn insert_contract_event(
     .bind(params.timestamp)
     .bind(&params.tx_hash)
     .bind(&params.data)
-    .fetch_optional(db)
+    .fetch_optional(&mut *db)
     .await?;
 
     Ok(row.map(|r| r.get::<Uuid, _>("id")))

@@ -68,6 +68,43 @@ describe('Toast', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('pauses auto-dismiss while hovered and resumes on pointer leave', () => {
+    setup();
+    fireEvent.click(screen.getByText('Show Toast'));
+    const alert = screen.getByRole('alert');
+
+    act(() => vi.advanceTimersByTime(2000));
+    fireEvent.pointerEnter(alert);
+    act(() => vi.advanceTimersByTime(5000));
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+
+    fireEvent.pointerLeave(alert);
+    act(() => vi.advanceTimersByTime(1999));
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(1));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('pauses auto-dismiss while focused and clears timers on unmount', () => {
+    const { unmount } = setup();
+    fireEvent.click(screen.getByText('Show Toast'));
+    const dismissButton = screen.getByLabelText('Dismiss');
+
+    act(() => vi.advanceTimersByTime(2000));
+    fireEvent.focus(dismissButton);
+    act(() => vi.advanceTimersByTime(5000));
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+
+    fireEvent.blur(dismissButton);
+    act(() => vi.advanceTimersByTime(2000));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Show Toast'));
+    expect(vi.getTimerCount()).toBe(1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('dismisses on close button click', () => {
     setup();
     fireEvent.click(screen.getByText('Show Toast'));

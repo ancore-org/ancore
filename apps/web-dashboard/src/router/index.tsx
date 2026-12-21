@@ -15,6 +15,7 @@ import {
   CalendarClock,
   FileText,
   LogOut,
+  Receipt,
   Send,
   Settings,
   Sparkles,
@@ -48,6 +49,7 @@ import { ScheduledTransfersPage } from '../pages/ScheduledTransfers';
 import { SendPage } from '../pages/Send';
 import { TransactionsPage } from '../pages/transactions';
 import { StatementExportModal } from '../features/statements/StatementExportModal';
+import { InvoicesPage } from '../features/invoices/InvoicesPage';
 
 function ShellMessage({ title, description }: { title: string; description: string }) {
   return (
@@ -124,6 +126,7 @@ function DashboardLayout() {
   const navigation = [
     { to: '/dashboard', label: 'Overview', icon: BarChart3, end: true },
     { to: '/dashboard/transactions', label: 'Transactions', icon: FileText },
+    { to: '/dashboard/invoices', label: 'Invoices', icon: Receipt },
     { to: '/dashboard/send', label: 'Send', icon: Send },
     { to: '/dashboard/bulk-payouts', label: 'Bulk payouts', icon: UsersRound },
     { to: '/dashboard/scheduled-transfers', label: 'Scheduled', icon: CalendarClock },
@@ -385,6 +388,7 @@ export function DashboardRouterContent() {
           <Route element={<DashboardLayout />}>
             <Route element={<OverviewPage />} path="/dashboard" />
             <Route element={<TransactionsPage />} path="/dashboard/transactions" />
+            <Route element={<InvoicesPage />} path="/dashboard/invoices" />
             <Route element={<SendPage />} path="/dashboard/send" />
             <Route element={<BulkPayoutsPage />} path="/dashboard/bulk-payouts" />
             <Route element={<ScheduledTransfersPage />} path="/dashboard/scheduled-transfers" />
