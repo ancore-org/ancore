@@ -59,6 +59,27 @@ describe('transaction-formatter', () => {
     }
   );
 
+
+  it('formats invalid timestamps with safe fallbacks', async () => {
+    const { formatTime, getDateGroupLabel } = await import('../utils/transaction-formatter');
+    expect(formatTime('not-a-date')).toBe('--');
+    expect(getDateGroupLabel('not-a-date')).toBe('Unknown date');
+  });
+
+  it('groups invalid timestamps last without crashing', () => {
+    const invalidTransaction = {
+      ...baseTransactions[0]!,
+      id: 'tx-invalid',
+      timestamp: 'not-a-date',
+    };
+    const groups = groupTransactionsByDate([...baseTransactions, invalidTransaction]);
+
+    expect(groups).toHaveLength(3);
+    expect(groups[2]?.label).toBe('Unknown date');
+    expect(groups[2]?.dateKey).toBe('unknown');
+    expect(groups[2]?.items.map(({ id }) => id)).toEqual(['tx-invalid']);
+  });
+
   it('groups transactions by date', () => {
     const groups = groupTransactionsByDate(baseTransactions);
 
