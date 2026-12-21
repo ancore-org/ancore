@@ -259,6 +259,24 @@ describe('PgScheduledTransferStore.appendExecution', () => {
   });
 });
 
+describe('PgScheduledTransferStore.countExecutions', () => {
+  it('runs a parameterized COUNT(*) query and returns the exact total above 50 rows', async () => {
+    const pool = {
+      query: jest.fn().mockResolvedValue({ rows: [{ count: 60 }], rowCount: 1 }),
+    };
+    const store = new PgScheduledTransferStore(pool as never);
+
+    const count = await store.countExecutions('xfer-uuid-1');
+
+    expect(count).toBe(60);
+    expect(pool.query).toHaveBeenCalledTimes(1);
+    const [sql, params] = pool.query.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain('COUNT(*)');
+    expect(sql).toContain('WHERE scheduled_transfer_id = $1');
+    expect(params).toEqual(['xfer-uuid-1']);
+  });
+});
+
 describe('PgScheduledTransferStore.recordFailureNotification', () => {
   it('inserts a notification row', async () => {
     const pool = { query: jest.fn().mockResolvedValue({ rows: [], rowCount: 1 }) };

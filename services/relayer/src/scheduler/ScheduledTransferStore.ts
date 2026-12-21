@@ -148,6 +148,10 @@ export class ScheduledTransferStore {
     return [...(this.executions.get(scheduledTransferId) ?? [])];
   }
 
+  countExecutions(scheduledTransferId: string): number {
+    return this.executions.get(scheduledTransferId)?.length ?? 0;
+  }
+
   size(): number {
     return this.transfers.size;
   }

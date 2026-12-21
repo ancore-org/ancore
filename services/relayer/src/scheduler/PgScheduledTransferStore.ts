@@ -282,6 +282,15 @@ export class PgScheduledTransferStore {
     return result.rows.map(rowToExecution);
   }
 
+  async countExecutions(scheduledTransferId: string): Promise<number> {
+    const result = await this.pool.query<{ count: string | number }>(
+      `SELECT COUNT(*)::int AS count FROM scheduled_transfer_executions
+       WHERE scheduled_transfer_id = $1`,
+      [scheduledTransferId]
+    );
+    return Number(result.rows[0]?.count ?? 0);
+  }
+
   // ── Failure notifications ────────────────────────────────────────────────────
 
   async recordFailureNotification(

@@ -245,4 +245,40 @@ describe('ScheduledTransferService execution safeguards', () => {
     expect(executions[0].error).toContain('additional confirmation');
     expect(() => nonceStore.assertFresh(VALID_KEY, 1)).not.toThrow();
   });
+
+  it('computes nonce from countExecutions beyond 50 prior executions', async () => {
+    const store = new ScheduledTransferStore();
+    const relayService = {
+      executeRelay: jest.fn().mockResolvedValue({
+        success: true,
+        transactionId: 'tx-61',
+        gasUsed: 100,
+      }),
+    };
+    const service = new ScheduledTransferService(store, relayService as never);
+    const start = new Date('2026-01-01T00:00:00.000Z');
+    const transfer = await service.create(validBody(start.toISOString(), 'daily'), 'caller-a');
+
+    // Seed 60 prior execution logs and simulate PgScheduledTransferStore's LIMIT 50 on listExecutions
+    for (let i = 0; i < 60; i++) {
+      store.appendExecution({
+        id: `exec-${i}`,
+        scheduledTransferId: transfer.id,
+        executedAt: new Date(start.getTime() - (60 - i) * 86_400_000).toISOString(),
+        outcome: 'success',
+        transactionId: `tx-${i}`,
+      });
+    }
+    jest.spyOn(store, 'listExecutions').mockImplementation((id) => {
+      return ScheduledTransferStore.prototype.listExecutions.call(store, id).slice(0, 50);
+    });
+
+    expect(await service.processDueTransfers(start)).toBe(1);
+
+    const approvedNonce = transfer.relayPayload.nonce;
+    expect(relayService.executeRelay).toHaveBeenCalledWith(
+      expect.objectContaining({ nonce: approvedNonce + 60 }),
+      { signedNonce: approvedNonce }
+    );
+  });
 });

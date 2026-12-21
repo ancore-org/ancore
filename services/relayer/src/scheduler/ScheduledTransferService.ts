@@ -153,8 +153,11 @@ export class ScheduledTransferService {
 
   private async executeTransfer(transfer: ScheduledTransfer, now: Date): Promise<void> {
     const approvedNonce = transfer.relayPayload.nonce;
-    const priorExecutions = await this.store.listExecutions(transfer.id);
-    const nonce = approvedNonce + priorExecutions.length;
+    const priorExecutionCount =
+      'countExecutions' in this.store && typeof this.store.countExecutions === 'function'
+        ? await this.store.countExecutions(transfer.id)
+        : (await this.store.listExecutions(transfer.id)).length;
+    const nonce = approvedNonce + priorExecutionCount;
     const relayRequest: RelayExecuteRequest = {
       sessionKey: transfer.relayPayload.sessionKey,
       operation: transfer.relayPayload.operation,
