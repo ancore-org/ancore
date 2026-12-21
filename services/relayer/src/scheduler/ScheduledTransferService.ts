@@ -125,6 +125,15 @@ export class ScheduledTransferService {
       parameters: transfer.relayPayload.parameters,
       signature: transfer.relayPayload.signature,
       nonce,
+      transferPolicy: transfer.transferPolicy
+        ? {
+            policy: transfer.transferPolicy.policy,
+            amount: Number(transfer.amount),
+            todayTotal: transfer.transferPolicy.todayTotal,
+            assetCode: transfer.asset,
+            stepUpConfirmed: transfer.transferPolicy.stepUpConfirmed,
+          }
+        : undefined,
     };
 
     const response = await this.relayService.executeRelay(
@@ -145,6 +154,17 @@ export class ScheduledTransferService {
     await this.store.appendExecution(log);
 
     if (!response.success) {
+      if (response.error?.code === 'POLICY_DENIED') {
+        await this.store.updateAfterExecution(transfer.id, {
+          status: 'paused',
+          nextRunAt: transfer.nextRunAt,
+          lastExecutionAt: executedAt,
+          consecutiveFailures: transfer.consecutiveFailures,
+          failureReason: response.error.message,
+        });
+        return;
+      }
+
       const consecutiveFailures = transfer.consecutiveFailures + 1;
 
       if (transfer.frequency === 'once') {

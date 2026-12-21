@@ -1,3 +1,4 @@
+import { TransferPolicySchema } from '@ancore/types';
 import { z } from 'zod';
 
 const stellarAddressSchema = z
@@ -22,6 +23,14 @@ export const relayPayloadSchema = z.object({
   nonce: z.number().int().nonnegative(),
 });
 
+export const scheduledTransferPolicySchema = z.object({
+  policy: TransferPolicySchema,
+  todayTotal: z.number().nonnegative().default(0),
+  stepUpConfirmed: z.boolean().optional(),
+});
+
+export type ScheduledTransferPolicy = z.infer<typeof scheduledTransferPolicySchema>;
+
 export const createScheduledTransferSchema = z
   .object({
     accountAddress: stellarAddressSchema,
@@ -36,6 +45,7 @@ export const createScheduledTransferSchema = z
       errorMap: () => ({ message: 'Explicit user approval is required' }),
     }),
     relayPayload: relayPayloadSchema,
+    transferPolicy: scheduledTransferPolicySchema.optional(),
   })
   .refine((data) => new Date(data.startAt).getTime() >= Date.now() - 60_000, {
     message: 'startAt must be in the future',
@@ -73,6 +83,7 @@ export interface ScheduledTransfer {
   note?: string;
   userApprovedAt: string;
   relayPayload: RelayPayload;
+  transferPolicy?: ScheduledTransferPolicy;
   consecutiveFailures: number;
   createdAt: string;
   updatedAt: string;
