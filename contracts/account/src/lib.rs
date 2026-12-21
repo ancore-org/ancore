@@ -36,6 +36,9 @@ use soroban_sdk::{
     Val, Vec,
 };
 
+/// Domain separator for execute() signing payloads.
+const EXECUTE_SIGNING_DOMAIN_TAG: &str = "ancore_execute_v1";
+
 /// Env-free validation helpers (also used by cargo-fuzz / property tests).
 pub mod validation;
 
@@ -1111,8 +1114,9 @@ impl AncoreAccount {
     }
 
     /// Create canonical signature payload for replay protection.
-    /// This MUST match the exact format used by test helpers for signature verification.
-    /// Critical security: Binds signatures to specific (to, function, args, nonce) tuples.
+    /// This MUST match the exact format used by test helpers and the SDK signer.
+    /// Critical security: Binds signatures to the account contract address, domain tag,
+    /// and a specific (to, function, args, nonce) tuple.
     fn canonical_execute_signing_payload(
         env: &Env,
         to: &Address,
@@ -1121,6 +1125,8 @@ impl AncoreAccount {
         nonce: u64,
     ) -> soroban_sdk::Bytes {
         let mut payload = soroban_sdk::Bytes::new(env);
+        payload.append(&env.current_contract_address().to_xdr(env));
+        payload.append(&Symbol::new(env, EXECUTE_SIGNING_DOMAIN_TAG).to_xdr(env));
         payload.append(&to.clone().to_xdr(env));
         payload.append(&function.clone().to_xdr(env));
         payload.append(&args.clone().to_xdr(env));
@@ -1232,14 +1238,16 @@ mod test {
 
     fn sign_payload(
         env: &Env,
+        account_contract: &Address,
         signing_key: &SigningKey,
         to: &Address,
         function: &soroban_sdk::Symbol,
         args: &Vec<Val>,
         nonce: u64,
     ) -> (BytesN<64>, Bytes) {
-        let payload =
-            AncoreAccount::canonical_execute_signing_payload(env, to, function, args, nonce);
+        let payload = env.as_contract(account_contract, || {
+            AncoreAccount::canonical_execute_signing_payload(env, to, function, args, nonce)
+        });
 
         let mut payload_bytes = [0u8; 1024];
         let len = payload.len() as usize;
@@ -1886,7 +1894,15 @@ mod test {
         let function = soroban_sdk::symbol_short!("get_nonce");
         let args = Vec::new(&env);
 
-        let (sig, payload) = sign_payload(&env, &signing_key, &callee_id, &function, &args, 0);
+        let (sig, payload) = sign_payload(
+            &env,
+            &contract_id,
+            &signing_key,
+            &callee_id,
+            &function,
+            &args,
+            0,
+        );
 
         let result = client.execute(
             &CallerIdentity::SessionKey(session_pk.clone()),
@@ -1917,7 +1933,15 @@ mod test {
         let function = soroban_sdk::symbol_short!("get_nonce");
         let args = Vec::new(&env);
 
-        let (sig, payload) = sign_payload(&env, &signing_key, &callee_id, &function, &args, 0);
+        let (sig, payload) = sign_payload(
+            &env,
+            &contract_id,
+            &signing_key,
+            &callee_id,
+            &function,
+            &args,
+            0,
+        );
 
         client.execute(
             &CallerIdentity::SessionKey(session_pk.clone()),
@@ -2067,7 +2091,15 @@ mod test {
         let args = Vec::new(&env);
 
         // 1. Happy path — session key signs the canonical payload for nonce=0.
-        let (sig, payload) = sign_payload(&env, &signing_key, &callee_id, &function, &args, 0);
+        let (sig, payload) = sign_payload(
+            &env,
+            &contract_id,
+            &signing_key,
+            &callee_id,
+            &function,
+            &args,
+            0,
+        );
         let result = client.execute(
             &CallerIdentity::SessionKey(session_pk.clone()),
             &callee_id,
@@ -2085,8 +2117,15 @@ mod test {
 
         // 2. Wrong signature — tamper one byte; the contract must reject and the nonce
         //    must not advance.
-        let (good_sig, good_payload) =
-            sign_payload(&env, &signing_key, &callee_id, &function, &args, 1);
+        let (good_sig, good_payload) = sign_payload(
+            &env,
+            &contract_id,
+            &signing_key,
+            &callee_id,
+            &function,
+            &args,
+            1,
+        );
         let mut tampered = good_sig.to_array();
         tampered[0] ^= 0xFF;
         let bad_sig = BytesN::from_array(&env, &tampered);
@@ -2109,7 +2148,15 @@ mod test {
         // 3. Expired key — advance the ledger past `expires_at`; execute must return
         //    SessionKeyExpired before invoking the callee, leaving the nonce unchanged.
         env.ledger().set_timestamp(expires_at + 1);
-        let (sig2, payload2) = sign_payload(&env, &signing_key, &callee_id, &function, &args, 1);
+        let (sig2, payload2) = sign_payload(
+            &env,
+            &contract_id,
+            &signing_key,
+            &callee_id,
+            &function,
+            &args,
+            1,
+        );
         let expired_result = client.try_execute(
             &CallerIdentity::SessionKey(session_pk.clone()),
             &callee_id,
@@ -2125,6 +2172,130 @@ mod test {
             Err(Ok(ContractError::SessionKeyExpired))
         ));
         assert_eq!(client.get_nonce(), 1);
+    }
+
+    #[test]
+    fn test_execute_session_key_payload_bound_to_account_contract() {
+        let env = Env::default();
+        env.mock_all_auths();
+        env.ledger().set_timestamp(1_000);
+
+        let contract_a = env.register_contract(None, AncoreAccount);
+        let client_a = AncoreAccountClient::new(&env, &contract_a);
+        let contract_b = env.register_contract(None, AncoreAccount);
+        let client_b = AncoreAccountClient::new(&env, &contract_b);
+
+        let owner_a = Address::generate(&env);
+        let owner_b = Address::generate(&env);
+        init(&env, &client_a, &owner_a);
+        init(&env, &client_b, &owner_b);
+
+        let signing_key = SigningKey::from_bytes(&[9u8; 32]);
+        let session_pk = BytesN::from_array(&env, &signing_key.verifying_key().to_bytes());
+
+        let expires_at = env.ledger().timestamp() + 10_000;
+        let mut permissions = Vec::new(&env);
+        permissions.push_back(PERMISSION_EXECUTE);
+        client_a.add_session_key(
+            &session_pk,
+            &expires_at,
+            &permissions,
+            &None,
+            &None,
+            &None,
+            &0u64,
+        );
+        client_b.add_session_key(
+            &session_pk,
+            &expires_at,
+            &permissions,
+            &None,
+            &None,
+            &None,
+            &0u64,
+        );
+
+        let callee_id = env.register_contract(None, AncoreAccount);
+        let function = soroban_sdk::symbol_short!("get_nonce");
+        let args = Vec::new(&env);
+
+        let (sig, payload) = sign_payload(
+            &env,
+            &contract_a,
+            &signing_key,
+            &callee_id,
+            &function,
+            &args,
+            0,
+        );
+
+        let rejected = client_b.try_execute(
+            &CallerIdentity::SessionKey(session_pk.clone()),
+            &callee_id,
+            &function,
+            &args,
+            &0u64,
+            &Some(session_pk.clone()),
+            &Some(sig.clone()),
+            &Some(payload.clone()),
+        );
+        assert!(matches!(
+            rejected,
+            Err(Ok(ContractError::SignaturePayloadMismatch))
+        ));
+        assert_eq!(client_b.get_nonce(), 0);
+
+        let accepted = client_a.try_execute(
+            &CallerIdentity::SessionKey(session_pk.clone()),
+            &callee_id,
+            &function,
+            &args,
+            &0u64,
+            &Some(session_pk),
+            &Some(sig),
+            &Some(payload),
+        );
+        assert!(accepted.is_ok());
+        assert_eq!(client_a.get_nonce(), 1);
+    }
+
+    #[test]
+    fn test_execute_signing_payload_matches_sdk_vector() {
+        let env = Env::default();
+        let account_contract = Address::from_str(
+            &env,
+            "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+        );
+        env.register_contract(Some(&account_contract), AncoreAccount);
+        let to = Address::from_str(
+            &env,
+            "GAHG263T37V5SGDTTQSN4PFFBKP5P7PRV6V4GERDJETX7U6APOX67O6Y",
+        );
+        let function = soroban_sdk::symbol_short!("transfer");
+        let mut args = Vec::new(&env);
+        args.push_back(().into_val(&env));
+        args.push_back(42u64.into_val(&env));
+        let payload = env.as_contract(&account_contract, || {
+            AncoreAccount::canonical_execute_signing_payload(&env, &to, &function, &args, 7)
+        });
+        let expected = soroban_sdk::Bytes::from_slice(
+            &env,
+            &[
+                0x00, 0x00, 0x00, 0x12, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+                0x00, 0x0f, 0x00, 0x00, 0x00, 0x11, 0x61, 0x6e, 0x63, 0x6f, 0x72, 0x65, 0x5f, 0x65,
+                0x78, 0x65, 0x63, 0x75, 0x74, 0x65, 0x5f, 0x76, 0x31, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x12, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0e, 0x6d, 0x7b, 0x73,
+                0xdf, 0xeb, 0xd9, 0x18, 0x73, 0x9c, 0x24, 0xde, 0x3c, 0xa5, 0x0a, 0x9f, 0xd7, 0xfd,
+                0xf1, 0xaf, 0xab, 0xc3, 0x12, 0x23, 0x49, 0x27, 0x7f, 0xd3, 0xc0, 0x7b, 0xaf, 0xef,
+                0x00, 0x00, 0x00, 0x0f, 0x00, 0x00, 0x00, 0x08, 0x74, 0x72, 0x61, 0x6e, 0x73, 0x66,
+                0x65, 0x72, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02,
+                0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x2a, 0x00, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x07,
+            ],
+        );
+        assert_eq!(payload, expected);
     }
 
     /// Confirm PERMISSION_EXECUTE equals the value documented in
@@ -2802,7 +2973,15 @@ mod test {
         let mut args: Vec<Val> = Vec::new(&env);
         args.push_back(100i128.into_val(&env));
 
-        let (sig, payload) = sign_payload(&env, &signing_key, &callee_id, &function, &args, 0);
+        let (sig, payload) = sign_payload(
+            &env,
+            &contract_id,
+            &signing_key,
+            &callee_id,
+            &function,
+            &args,
+            0,
+        );
 
         let result = client.try_execute(
             &CallerIdentity::SessionKey(session_pk.clone()),
@@ -2856,7 +3035,15 @@ mod test {
         args.push_back(1i128.into_val(&env));
         args.push_back(100i128.into_val(&env));
 
-        let (sig, payload) = sign_payload(&env, &signing_key, &callee_id, &function, &args, 0);
+        let (sig, payload) = sign_payload(
+            &env,
+            &contract_id,
+            &signing_key,
+            &callee_id,
+            &function,
+            &args,
+            0,
+        );
 
         let result = client.try_execute(
             &CallerIdentity::SessionKey(session_pk.clone()),
@@ -2907,7 +3094,15 @@ mod test {
 
         let mut args: Vec<Val> = Vec::new(&env);
         args.push_back(150i128.into_val(&env));
-        let (sig, payload) = sign_payload(&env, &signing_key, &callee_id, &function, &args, 0);
+        let (sig, payload) = sign_payload(
+            &env,
+            &contract_id,
+            &signing_key,
+            &callee_id,
+            &function,
+            &args,
+            0,
+        );
         let result = client.try_execute(
             &CallerIdentity::SessionKey(session_pk.clone()),
             &callee_id,
