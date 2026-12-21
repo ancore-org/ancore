@@ -25,6 +25,7 @@ import {
 import { cn } from '@ancore/ui-kit';
 
 import { DashboardAuthProvider, useDashboardAuth } from '../auth';
+import { env, getStellarNetworkLabel } from '../lib/env';
 import { AppErrorBoundary, RouteErrorBoundary } from '../components/AppErrorBoundary';
 import { useAccountOverview } from '../hooks/useAccountOverview';
 import { useWalletConnection } from '../hooks/useWalletConnection';
@@ -149,7 +150,9 @@ function DashboardLayout() {
           </div>
           <div className="flex items-center gap-2 lg:hidden">
             <span className="h-1.5 w-1.5 rounded-full bg-success" />
-            <span className="text-xs font-medium text-muted-foreground">Testnet</span>
+            <span className="text-xs font-medium text-muted-foreground">
+              {getStellarNetworkLabel(env.VITE_STELLAR_NETWORK)}
+            </span>
           </div>
         </div>
         <nav
