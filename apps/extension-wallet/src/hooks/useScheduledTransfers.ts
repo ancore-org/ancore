@@ -5,6 +5,11 @@ import { useAccountStore } from '@/stores/account';
 
 const REFRESH_INTERVAL_MS = 15_000;
 
+export interface ScheduledTransferActionResult {
+  ok: boolean;
+  error?: string;
+}
+
 export interface UseScheduledTransfersOptions {
   /**
    * Stellar address of the account whose transfers to load.
@@ -35,6 +40,21 @@ export function useScheduledTransfers(options: UseScheduledTransfersOptions = {}
   const [executions, setExecutions] = useState<Record<string, ScheduledTransferExecutionLog[]>>({});
   const [loading, setLoading] = useState(accountAddress !== null);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<{ transferId: string; message: string } | null>(
+    null
+  );
+  const [pendingIds, setPendingIds] = useState<Record<string, boolean>>({});
+
+  const setPending = useCallback((id: string, pending: boolean) => {
+    setPendingIds((previous) => {
+      if (pending) {
+        return { ...previous, [id]: true };
+      }
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
+  }, []);
 
   const refresh = useCallback(async () => {
     if (!accountAddress) {
@@ -76,20 +96,51 @@ export function useScheduledTransfers(options: UseScheduledTransfersOptions = {}
     };
   }, [refresh, refreshIntervalMs]);
 
-  const pauseTransfer = useCallback(
-    async (id: string) => {
-      await client.pauseScheduledTransfer(id);
-      await refresh();
+  const clearActionError = useCallback(() => {
+    setActionError(null);
+  }, []);
+
+  const runTransferAction = useCallback(
+    async (
+      id: string,
+      action: () => Promise<void>,
+      fallbackMessage: string
+    ): Promise<ScheduledTransferActionResult> => {
+      setActionError(null);
+      setPending(id, true);
+      try {
+        await action();
+        await refresh();
+        return { ok: true };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : fallbackMessage;
+        setActionError({ transferId: id, message });
+        return { ok: false, error: message };
+      } finally {
+        setPending(id, false);
+      }
     },
-    [client, refresh]
+    [refresh, setPending]
+  );
+
+  const pauseTransfer = useCallback(
+    (id: string) =>
+      runTransferAction(
+        id,
+        () => client.pauseScheduledTransfer(id),
+        'Failed to pause scheduled transfer'
+      ),
+    [client, runTransferAction]
   );
 
   const cancelTransfer = useCallback(
-    async (id: string) => {
-      await client.cancelScheduledTransfer(id);
-      await refresh();
-    },
-    [client, refresh]
+    (id: string) =>
+      runTransferAction(
+        id,
+        () => client.cancelScheduledTransfer(id),
+        'Failed to cancel scheduled transfer'
+      ),
+    [client, runTransferAction]
   );
 
   return {
@@ -97,9 +148,12 @@ export function useScheduledTransfers(options: UseScheduledTransfersOptions = {}
     executions,
     loading,
     error,
+    actionError,
+    pendingIds,
     accountAddress,
     refresh,
     pauseTransfer,
     cancelTransfer,
+    clearActionError,
   };
 }
