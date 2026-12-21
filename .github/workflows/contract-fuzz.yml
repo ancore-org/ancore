@@ -90,7 +90,10 @@ jobs:
 
       - name: Skip note
         if: ${{ github.event.inputs.target != '' && github.event.inputs.target != matrix.target }}
-        run: echo "Skipping ${{ matrix.target }} (requested ${{ github.event.inputs.target }})"
+        env:
+          MATRIX_TARGET: ${{ matrix.target }}
+          REQUESTED_TARGET: ${{ github.event.inputs.target }}
+        run: printf 'Skipping %s (requested %s)\n' "$MATRIX_TARGET" "$REQUESTED_TARGET"
 
       - name: Upload corpus
         if: always()

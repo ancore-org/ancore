@@ -71,6 +71,9 @@ jobs:
         run: ${{ steps.get_actionlint.outputs.executable }} -color
         shell: bash
 
+      - name: Check workflow run blocks for unsafe input interpolation
+        run: node scripts/ci/check-workflow-input-injection.js
+
   audit:
     name: Dependency Audit
     runs-on: ubuntu-latest
