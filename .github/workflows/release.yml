@@ -106,11 +106,11 @@ jobs:
       - name: Run tests
         run: pnpm test
 
-      - name: Dry-run npm publish (no-op)
+      - name: Dry-run npm publish
         if: env.DRY_RUN == 'true'
         run: |
           echo "[DRY RUN] Would publish packages to npm"
-          pnpm publish -r --no-git-checks --dry-run || true
+          pnpm publish -r --no-git-checks --dry-run
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
