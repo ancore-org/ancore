@@ -360,10 +360,23 @@ describe('ScheduledTransferService — lease renewal and relay timeout', () => {
     const runPromise = svc.processDueTransfers(baseTime);
     await jest.advanceTimersByTimeAsync(25_000);
 
-    // Timeout throws inside executeTransfer, is caught in processDueTransfers, and lease is released
-    await expect(runPromise).resolves.toBe(0);
+    // Timeout is routed through failure counting and backoff, and the lease is released
+    await expect(runPromise).resolves.toBe(1);
     expect(store.renewProcessing).toHaveBeenCalledTimes(2);
     expect(store.releaseProcessing).toHaveBeenCalledWith(transfer.id);
-    expect(store.updateAfterExecution).not.toHaveBeenCalled();
+    expect(store.appendExecution).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scheduledTransferId: transfer.id,
+        outcome: 'failed',
+        error: 'Scheduled transfer relay timed out after 25000ms',
+      })
+    );
+    expect(store.updateAfterExecution).toHaveBeenCalledWith(
+      transfer.id,
+      expect.objectContaining({
+        status: 'active',
+        consecutiveFailures: 1,
+      })
+    );
   });
 });

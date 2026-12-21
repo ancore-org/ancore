@@ -1,5 +1,6 @@
 import { ScheduledTransferStore } from '../ScheduledTransferStore';
-import { ScheduledTransferService } from '../ScheduledTransferService';
+import { ScheduledTransferService, type FailureNotifier } from '../ScheduledTransferService';
+import { nextRetryAfter } from '../../queue/backoff';
 import { RelayService } from '../../services/relayService';
 import { MemoryNonceStore } from '../../store/nonceStore';
 
@@ -244,5 +245,71 @@ describe('ScheduledTransferService execution safeguards', () => {
     expect(executions[0].outcome).toBe('failed');
     expect(executions[0].error).toContain('additional confirmation');
     expect(() => nonceStore.assertFresh(VALID_KEY, 1)).not.toThrow();
+  });
+
+  it('counts thrown relay errors as failed executions with backoff', async () => {
+    const randomSpy = jest.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      const store = new ScheduledTransferStore();
+      const relayService = {
+        executeRelay: jest.fn().mockRejectedValue(new Error('upstream RPC unavailable')),
+      };
+      const service = new ScheduledTransferService(store, relayService as never);
+      const now = new Date('2026-01-01T12:00:00.000Z');
+      const transfer = await service.create(validBody(now.toISOString(), 'daily'), 'caller-a');
+
+      expect(await service.processDueTransfers(now)).toBe(1);
+
+      const expectedNextRunAt = nextRetryAfter(0, now);
+      const updated = store.getById(transfer.id);
+      expect(updated?.status).toBe('active');
+      expect(updated?.consecutiveFailures).toBe(1);
+      expect(updated?.nextRunAt).toBe(expectedNextRunAt);
+      expect(new Date(updated!.nextRunAt).getTime()).toBeGreaterThan(now.getTime());
+
+      const executions = await service.listExecutions(transfer.id, 'caller-a');
+      expect(executions).toHaveLength(1);
+      expect(executions[0].outcome).toBe('failed');
+      expect(executions[0].error).toBe('upstream RPC unavailable');
+
+      // A tick before the backoff window elapses does not re-execute
+      const beforeBackoff = new Date(new Date(expectedNextRunAt).getTime() - 1);
+      expect(await service.processDueTransfers(beforeBackoff)).toBe(0);
+      expect(relayService.executeRelay).toHaveBeenCalledTimes(1);
+    } finally {
+      randomSpy.mockRestore();
+    }
+  });
+
+  it('marks a recurring transfer failed after five consecutive thrown relay errors', async () => {
+    const store = new ScheduledTransferStore();
+    const relayService = {
+      executeRelay: jest.fn().mockRejectedValue(new Error('connection reset')),
+    };
+    const notifier: FailureNotifier = {
+      onConsecutiveFailure: jest.fn().mockResolvedValue(undefined),
+      onMaxFailuresReached: jest.fn().mockResolvedValue(undefined),
+    };
+    const service = new ScheduledTransferService(store, relayService as never, notifier);
+    const start = new Date('2026-01-01T12:00:00.000Z');
+    const transfer = await service.create(validBody(start.toISOString(), 'daily'), 'caller-a');
+
+    let currentTick = start;
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      expect(await service.processDueTransfers(currentTick)).toBe(1);
+      const snapshot = store.getById(transfer.id)!;
+      expect(snapshot.consecutiveFailures).toBe(attempt);
+      if (attempt < 5) {
+        expect(snapshot.status).toBe('active');
+        currentTick = new Date(snapshot.nextRunAt);
+      } else {
+        expect(snapshot.status).toBe('failed');
+        expect(snapshot.failureReason).toBe('connection reset');
+      }
+    }
+
+    expect(notifier.onMaxFailuresReached).toHaveBeenCalledTimes(1);
+    expect(notifier.onConsecutiveFailure).toHaveBeenCalledTimes(3); // attempts 2, 3, 4
+    expect(await service.listExecutions(transfer.id, 'caller-a')).toHaveLength(5);
   });
 });

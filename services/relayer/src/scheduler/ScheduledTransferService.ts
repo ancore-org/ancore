@@ -1,5 +1,10 @@
 import { randomUUID } from 'crypto';
-import type { RelayExecuteRequest, RelayExecuteResponse, RelayServiceContract } from '../types';
+import {
+  RelayErrorCodes,
+  type RelayExecuteRequest,
+  type RelayExecuteResponse,
+  type RelayServiceContract,
+} from '../types';
 import { nextRetryAfter } from '../queue/backoff';
 import { ScheduledTransferStore } from './ScheduledTransferStore';
 import {
@@ -172,11 +177,23 @@ export class ScheduledTransferService {
         : undefined,
     };
 
-    const response = await this.executeRelayWithLeaseRenewal(
-      transfer.id,
-      relayRequest,
-      nonce === approvedNonce ? undefined : { signedNonce: approvedNonce }
-    );
+    let response: RelayExecuteResponse;
+    try {
+      response = await this.executeRelayWithLeaseRenewal(
+        transfer.id,
+        relayRequest,
+        nonce === approvedNonce ? undefined : { signedNonce: approvedNonce }
+      );
+    } catch (err) {
+      response = {
+        success: false,
+        error: {
+          code: RelayErrorCodes.INTERNAL_ERROR,
+          message: err instanceof Error ? err.message : String(err),
+        },
+        gasUsed: 0,
+      };
+    }
     const executedAt = now.toISOString();
 
     const log: ScheduledTransferExecutionLog = {
