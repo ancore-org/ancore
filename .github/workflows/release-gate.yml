@@ -1,14 +1,19 @@
 name: Release Gate
 
 on:
-  push:
-    tags:
-      - 'v*.*.*'
+  workflow_call:
+    inputs:
+      override_reason:
+        description: 'Manual override reason (required when bypassing a failed gate)'
+        required: false
+        default: ''
+        type: string
   workflow_dispatch:
     inputs:
       override_reason:
         description: 'Manual override reason (required when bypassing a failed gate)'
         required: false
+        default: ''
         type: string
 
 permissions:
@@ -387,7 +392,7 @@ jobs:
           REF: ${{ github.ref_name }}
           SHA: ${{ github.sha }}
           ACTOR: ${{ github.actor }}
-          OVERRIDE: ${{ github.event.inputs.override_reason }}
+          OVERRIDE: ${{ inputs.override_reason || '' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 - <<'PYEOF'
