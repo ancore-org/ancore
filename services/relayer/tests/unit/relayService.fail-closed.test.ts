@@ -45,6 +45,8 @@ describe('RelayService nonce storage failures', () => {
   function makeThrowingNonceStore(message = 'connect ECONNREFUSED 127.0.0.1:5432'): NonceStore {
     return {
       assertFresh: jest.fn().mockRejectedValue(new Error(message)),
+      reserve: jest.fn().mockRejectedValue(new Error(message)),
+      release: jest.fn(),
       track: jest.fn(),
       clearExpired: jest.fn(),
     };
