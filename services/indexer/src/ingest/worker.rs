@@ -166,6 +166,7 @@ where
             .fetch(last_seq, self.config.batch_size)
             .await
             .context("fetch events from source")?;
+        let chain_head = self.source.latest_ledger();
 
         let mut stats = BatchStats {
             fetched: raw_events.len(),
@@ -173,7 +174,12 @@ where
         };
 
         if raw_events.is_empty() {
-            debug!(stream = %self.config.stream, "no new events");
+            let lag_ledgers = compute_ingest_lag(chain_head, last_seq);
+            metrics::record_ingest_lag(lag_ledgers);
+            debug!(
+                stream = %self.config.stream,
+                lag_ledgers, "no new events"
+            );
             return Ok(stats);
         }
 
@@ -266,7 +272,8 @@ where
         }
 
         let secs = batch_started.elapsed().as_secs_f64().max(1e-6);
-        metrics::record_ingest_metrics(stats.fetched as f64 / secs, stats.fetched as i64, secs);
+        let lag_ledgers = compute_ingest_lag(chain_head, max_ledger);
+        metrics::record_ingest_metrics(stats.fetched as f64 / secs, lag_ledgers, secs);
 
         Ok(stats)
     }
@@ -287,6 +294,12 @@ where
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
+
+fn compute_ingest_lag(chain_head: Option<u32>, ingested_ledger: u32) -> i64 {
+    chain_head
+        .map(|head| head.saturating_sub(ingested_ledger) as i64)
+        .unwrap_or(0)
+}
 
 #[cfg(test)]
 mod tests {
@@ -474,5 +487,27 @@ mod tests {
             worker.current_checkpoint().await.unwrap().last_ledger_seq,
             5
         );
+    }
+
+    #[test]
+    fn compute_ingest_lag_uses_chain_head_and_ingested_ledger() {
+        assert_eq!(compute_ingest_lag(Some(200), 150), 50);
+        assert_eq!(compute_ingest_lag(Some(150), 150), 0);
+        assert_eq!(compute_ingest_lag(Some(100), 200), 0);
+        assert_eq!(compute_ingest_lag(None, 150), 0);
+    }
+
+    #[tokio::test]
+    async fn empty_poll_updates_lag_from_chain_head() {
+        let source = VecSource::new(vec![]).with_latest_ledger(200);
+        let sink = MemorySink::default();
+        let mut worker = IngestWorker::new(WorkerConfig::default(), source, sink)
+            .with_initial_checkpoint(Checkpoint {
+                stream: "main".into(),
+                last_ledger_seq: 150,
+            });
+
+        let stats = worker.run_once().await.unwrap();
+        assert_eq!(stats.fetched, 0);
     }
 }
