@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { DEFAULT_SOROBAN_RPC_URLS, NETWORK_PASSPHRASES } from '@ancore/wallet-shared';
 
 /**
  * Centralised, validated environment configuration for the relayer service.
@@ -23,8 +24,8 @@ import { z } from 'zod';
 // ── Defaults ─────────────────────────────────────────────────────────────────
 
 export const DEFAULT_PORT = 3000;
-export const DEFAULT_RPC_URL = 'https://soroban-testnet.stellar.org';
-export const DEFAULT_NETWORK_PASSPHRASE = 'Test SDF Network ; September 2015';
+export const DEFAULT_RPC_URL = DEFAULT_SOROBAN_RPC_URLS.testnet;
+export const DEFAULT_NETWORK_PASSPHRASE = NETWORK_PASSPHRASES.testnet;
 export const DEFAULT_RELAY_RATE_LIMIT_MAX = 50;
 export const DEFAULT_STATUS_RATE_LIMIT_MAX = 200;
 export const DEFAULT_RELAY_RATE_LIMIT_RPM = 30;
@@ -84,11 +85,10 @@ function boolFlag(defaultValue: boolean) {
     .transform((value) => (value === undefined ? defaultValue : value === 'true'));
 }
 
-const urlString = (defaultValue: string) =>
-  z.preprocess(
-    emptyToUndefined,
-    z.string().url('must be a valid URL (include http:// or https://)').default(defaultValue)
-  );
+const optionalUrlString = z.preprocess(
+  emptyToUndefined,
+  z.string().url('must be a valid URL (include http:// or https://)').optional()
+);
 
 // ── Schema ───────────────────────────────────────────────────────────────────
 
@@ -134,12 +134,12 @@ export const relayerEnvSchema = z
       emptyToUndefined,
       z.string().min(1, 'must not be empty').optional()
     ),
-    /** Soroban RPC endpoint used for on-chain session-key lookups. */
-    RPC_URL: urlString(DEFAULT_RPC_URL),
-    /** Passphrase used for on-chain session-key lookups. */
+    /** Soroban RPC endpoint used for on-chain session-key lookups. Defaults to the network's RPC URL. */
+    RPC_URL: optionalUrlString,
+    /** Shared passphrase for session-key lookups and transaction submission. Defaults to the network passphrase. */
     NETWORK_PASSPHRASE: z.preprocess(
       emptyToUndefined,
-      z.string().min(1, 'must not be empty').default(DEFAULT_NETWORK_PASSPHRASE)
+      z.string().min(1, 'must not be empty').optional()
     ),
 
     // Database
@@ -189,6 +189,25 @@ export const relayerEnvSchema = z
     RELAYER_USE_MOCK_SUBMISSION: boolFlag(false),
   })
   .superRefine((env, ctx) => {
+    const canonicalPassphrase = NETWORK_PASSPHRASES[env.STELLAR_NETWORK];
+    if (
+      env.STELLAR_NETWORK_PASSPHRASE !== undefined &&
+      env.STELLAR_NETWORK_PASSPHRASE !== canonicalPassphrase
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['STELLAR_NETWORK_PASSPHRASE'],
+        message: `must match the passphrase for STELLAR_NETWORK "${env.STELLAR_NETWORK}"`,
+      });
+    }
+    const effectivePassphrase = env.STELLAR_NETWORK_PASSPHRASE ?? canonicalPassphrase;
+    if (env.NETWORK_PASSPHRASE !== undefined && env.NETWORK_PASSPHRASE !== effectivePassphrase) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['NETWORK_PASSPHRASE'],
+        message: `must match the passphrase for STELLAR_NETWORK "${env.STELLAR_NETWORK}"`,
+      });
+    }
     if (env.NODE_ENV === 'production' && env.RELAYER_USE_MOCK_SUBMISSION) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -206,7 +225,15 @@ export const relayerEnvSchema = z
         message: 'must list at least one explicit origin when NODE_ENV is "production"',
       });
     }
-  });
+  })
+  .transform((env) => ({
+    ...env,
+    RPC_URL: env.RPC_URL ?? DEFAULT_SOROBAN_RPC_URLS[env.STELLAR_NETWORK],
+    NETWORK_PASSPHRASE:
+      env.NETWORK_PASSPHRASE ??
+      env.STELLAR_NETWORK_PASSPHRASE ??
+      NETWORK_PASSPHRASES[env.STELLAR_NETWORK],
+  }));
 
 export type RelayerEnv = z.infer<typeof relayerEnvSchema>;
 
