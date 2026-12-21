@@ -2,6 +2,7 @@ import { ScheduledTransferStore } from '../ScheduledTransferStore';
 import { ScheduledTransferService } from '../ScheduledTransferService';
 import { RelayService } from '../../services/relayService';
 import { MemoryNonceStore } from '../../store/nonceStore';
+import { rootLogger } from '../../logging/logger';
 
 const VALID_KEY = 'a'.repeat(64);
 const VALID_SIG = 'b'.repeat(128);
@@ -244,5 +245,88 @@ describe('ScheduledTransferService execution safeguards', () => {
     expect(executions[0].outcome).toBe('failed');
     expect(executions[0].error).toContain('additional confirmation');
     expect(() => nonceStore.assertFresh(VALID_KEY, 1)).not.toThrow();
+  });
+
+  it('logs lease release failure and still executes subsequent due transfers in the same tick', async () => {
+    const errorLogSpy = jest.spyOn(rootLogger, 'error').mockImplementation(() => {});
+    try {
+      const store = new ScheduledTransferStore();
+      const relayService = {
+        executeRelay: jest.fn().mockResolvedValue({
+          success: true,
+          transactionId: 'tx-ok',
+          gasUsed: 100,
+        }),
+      };
+      const service = new ScheduledTransferService(store, relayService as never);
+      const now = new Date('2026-01-01T00:00:00.000Z');
+      const transfer1 = await service.create(validBody(now.toISOString(), 'once'), 'caller-a');
+      const transfer2 = await service.create(validBody(now.toISOString(), 'once'), 'caller-a');
+
+      const origRelease = store.releaseProcessing.bind(store);
+      jest.spyOn(store, 'releaseProcessing').mockImplementation((id: string) => {
+        if (id === transfer1.id) {
+          throw new Error('pg connection dropped on release');
+        }
+        origRelease(id);
+      });
+
+      const processed = await service.processDueTransfers(now);
+      expect(processed).toBe(2);
+      expect(relayService.executeRelay).toHaveBeenCalledTimes(2);
+      expect(store.getById(transfer2.id)?.status).toBe('completed');
+      expect(errorLogSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          scheduledTransferId: transfer1.id,
+          outcome: 'error',
+          error: 'pg connection dropped on release',
+        }),
+        'scheduled transfer lease release failed'
+      );
+    } finally {
+      errorLogSpy.mockRestore();
+    }
+  });
+
+  it('logs lease acquire failure for one transfer and continues executing remaining due transfers', async () => {
+    const errorLogSpy = jest.spyOn(rootLogger, 'error').mockImplementation(() => {});
+    try {
+      const store = new ScheduledTransferStore();
+      const relayService = {
+        executeRelay: jest.fn().mockResolvedValue({
+          success: true,
+          transactionId: 'tx-ok',
+          gasUsed: 100,
+        }),
+      };
+      const service = new ScheduledTransferService(store, relayService as never);
+      const now = new Date('2026-01-01T00:00:00.000Z');
+      const transfer1 = await service.create(validBody(now.toISOString(), 'once'), 'caller-a');
+      const transfer2 = await service.create(validBody(now.toISOString(), 'once'), 'caller-a');
+
+      const origAcquire = store.tryAcquireProcessing.bind(store);
+      jest.spyOn(store, 'tryAcquireProcessing').mockImplementation((id: string) => {
+        if (id === transfer1.id) {
+          throw new Error('pg deadlock on acquire');
+        }
+        return origAcquire(id);
+      });
+
+      const processed = await service.processDueTransfers(now);
+      expect(processed).toBe(1);
+      expect(relayService.executeRelay).toHaveBeenCalledTimes(1);
+      expect(store.getById(transfer1.id)?.status).toBe('active');
+      expect(store.getById(transfer2.id)?.status).toBe('completed');
+      expect(errorLogSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          scheduledTransferId: transfer1.id,
+          outcome: 'error',
+          error: 'pg deadlock on acquire',
+        }),
+        'scheduled transfer lease acquire failed'
+      );
+    } finally {
+      errorLogSpy.mockRestore();
+    }
   });
 });

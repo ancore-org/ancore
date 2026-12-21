@@ -124,7 +124,21 @@ export class ScheduledTransferService {
         continue;
       }
 
-      const acquired = await this.store.tryAcquireProcessing(transfer.id);
+      let acquired: boolean;
+      try {
+        acquired = await this.store.tryAcquireProcessing(transfer.id);
+      } catch (err) {
+        rootLogger.error(
+          {
+            scheduledTransferId: transfer.id,
+            outcome: 'error',
+            error: err instanceof Error ? err.message : String(err),
+          },
+          'scheduled transfer lease acquire failed'
+        );
+        continue;
+      }
+
       if (!acquired) {
         continue;
       }
@@ -144,7 +158,18 @@ export class ScheduledTransferService {
           'scheduled transfer execution threw'
         );
       } finally {
-        await this.store.releaseProcessing(transfer.id);
+        try {
+          await this.store.releaseProcessing(transfer.id);
+        } catch (err) {
+          rootLogger.error(
+            {
+              scheduledTransferId: transfer.id,
+              outcome: 'error',
+              error: err instanceof Error ? err.message : String(err),
+            },
+            'scheduled transfer lease release failed'
+          );
+        }
       }
     }
 
