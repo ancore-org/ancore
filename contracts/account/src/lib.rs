@@ -1,5 +1,7 @@
 #![no_std]
 #![allow(clippy::too_many_arguments)]
+// Existing Events::publish calls are deprecated in soroban-sdk 30; keep the event schema stable.
+#![allow(deprecated)]
 
 //! # Ancore Account Contract
 //!
@@ -1182,9 +1184,41 @@ impl AncoreAccount {
 
 #[cfg(test)]
 mod test {
+    extern crate std;
+
+    fn legacy_events(env: &Env) -> std::vec::Vec<(Address, soroban_sdk::Vec<Val>, Val)> {
+        use soroban_sdk::{
+            xdr::{ContractEventBody, ScAddress},
+            TryFromVal,
+        };
+
+        env.events()
+            .all()
+            .events()
+            .iter()
+            .map(|event| {
+                let contract_id = event
+                    .contract_id
+                    .as_ref()
+                    .expect("contract event without a contract id");
+                let contract =
+                    Address::try_from_val(env, &ScAddress::Contract(contract_id.clone()))
+                        .expect("event contract address");
+                let body = match &event.body {
+                    ContractEventBody::V0(body) => body,
+                };
+                let mut topics = soroban_sdk::Vec::new(env);
+                for topic in body.topics.iter() {
+                    topics.push_back(Val::try_from_val(env, topic).expect("event topic"));
+                }
+                let data = Val::try_from_val(env, &body.data).expect("event data");
+                (contract, topics, data)
+            })
+            .collect()
+    }
+
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
-    use rand::rngs::OsRng;
     use soroban_sdk::{
         testutils::{Address as _, Events, Ledger},
         Address, Bytes, Env, IntoVal, Val,
@@ -1223,7 +1257,7 @@ mod test {
         env.mock_all_auths();
         env.ledger().set_timestamp(1_000);
 
-        let signing_key = SigningKey::generate(&mut OsRng);
+        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
         let session_pk = BytesN::from_array(env, &signing_key.verifying_key().to_bytes());
         let expires_at = env.ledger().timestamp() + 100;
         let mut permissions = Vec::new(env);
@@ -1323,9 +1357,9 @@ mod test {
         let owner = Address::generate(&env);
         init(&env, &client, &owner);
 
-        let events_list = env.events().all();
+        let events_list = legacy_events(&env);
         assert_eq!(events_list.len(), 1);
-        let (_contract, topics, data) = events_list.get_unchecked(0).clone();
+        let (_contract, topics, data) = events_list[0].clone();
         assert_eq!(topics.len(), 1);
 
         let topic_symbol: soroban_sdk::Symbol =
@@ -1390,14 +1424,19 @@ mod test {
             &0u64,
         );
 
-        let events_list = env.events().all();
-        assert!(events_list.len() >= 2);
-        let (_contract, topics, data) = events_list.get_unchecked(1).clone();
-        assert_eq!(topics.len(), 1);
-
-        let topic_symbol: soroban_sdk::Symbol =
-            soroban_sdk::FromVal::from_val(&env, &topics.get_unchecked(0));
-        assert_eq!(topic_symbol, events::session_key_added(&env));
+        let events_list = legacy_events(&env);
+        let (_contract, _topics, data) = events_list
+            .iter()
+            .find(|(_, topics, _)| {
+                if topics.len() != 1 {
+                    return false;
+                }
+                let topic: soroban_sdk::Symbol =
+                    soroban_sdk::FromVal::from_val(&env, &topics.get_unchecked(0));
+                topic == events::session_key_added(&env)
+            })
+            .cloned()
+            .expect("session_key_added event");
 
         let data_tuple: (BytesN<32>, u64) = soroban_sdk::FromVal::from_val(&env, &data);
         assert_eq!(data_tuple.0, session_pk);
@@ -1537,14 +1576,19 @@ mod test {
         );
         client.revoke_session_key(&session_pk);
 
-        let events_list = env.events().all();
-        assert!(events_list.len() >= 3);
-        let (_contract, topics, data) = events_list.get_unchecked(2).clone();
-        assert_eq!(topics.len(), 1);
-
-        let topic_symbol: soroban_sdk::Symbol =
-            soroban_sdk::FromVal::from_val(&env, &topics.get_unchecked(0));
-        assert_eq!(topic_symbol, events::session_key_revoked(&env));
+        let events_list = legacy_events(&env);
+        let (_contract, _topics, data) = events_list
+            .iter()
+            .find(|(_, topics, _)| {
+                if topics.len() != 1 {
+                    return false;
+                }
+                let topic: soroban_sdk::Symbol =
+                    soroban_sdk::FromVal::from_val(&env, &topics.get_unchecked(0));
+                topic == events::session_key_revoked(&env)
+            })
+            .cloned()
+            .expect("session_key_revoked event");
 
         let event_pk: BytesN<32> = soroban_sdk::FromVal::from_val(&env, &data);
         assert_eq!(event_pk, session_pk);
@@ -1578,14 +1622,19 @@ mod test {
             &None,
         );
 
-        let events_list = env.events().all();
-        assert!(events_list.len() >= 2);
-        let (_contract, topics, data) = events_list.get_unchecked(1).clone();
-        assert_eq!(topics.len(), 1);
-
-        let topic_symbol: soroban_sdk::Symbol =
-            soroban_sdk::FromVal::from_val(&env, &topics.get_unchecked(0));
-        assert_eq!(topic_symbol, events::executed(&env));
+        let events_list = legacy_events(&env);
+        let (_contract, _topics, data) = events_list
+            .iter()
+            .find(|(_, topics, _)| {
+                if topics.len() != 1 {
+                    return false;
+                }
+                let topic: soroban_sdk::Symbol =
+                    soroban_sdk::FromVal::from_val(&env, &topics.get_unchecked(0));
+                topic == events::executed(&env)
+            })
+            .cloned()
+            .expect("executed event");
 
         let data_tuple: (Address, soroban_sdk::Symbol, u64) =
             soroban_sdk::FromVal::from_val(&env, &data);
@@ -1724,10 +1773,10 @@ mod test {
         );
         client.refresh_session_key_ttl(&session_pk);
 
-        let events_list = env.events().all();
+        let events_list = legacy_events(&env);
         let mut found = false;
         for index in 0..events_list.len() {
-            let (_contract, topics, data) = events_list.get_unchecked(index).clone();
+            let (_contract, topics, data) = events_list[index].clone();
             if topics.len() != 1 {
                 continue;
             }
@@ -1810,8 +1859,7 @@ mod test {
         init(&env, &client, &owner);
         env.mock_all_auths();
 
-        let mut csprng = OsRng;
-        let signing_key = SigningKey::generate(&mut csprng);
+        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
         let session_pk = BytesN::from_array(&env, &signing_key.verifying_key().to_bytes());
 
         let expires_at = env.ledger().timestamp() + 10000;
@@ -1908,7 +1956,7 @@ mod test {
         env.mock_all_auths();
         client.migrate(&2u32);
 
-        let events_list = env.events().all();
+        let events_list = legacy_events(&env);
         let migrated_event = events_list.iter().find(|(_, topics, _)| {
             topics.iter().any(|t| {
                 let sym: soroban_sdk::Symbol = soroban_sdk::FromVal::from_val(&env, &t);
@@ -1919,9 +1967,14 @@ mod test {
         assert!(migrated_event.is_some(), "migrated event must be emitted");
 
         let (_, _, data) = migrated_event.unwrap();
-        let (old_ver, new_ver): (u32, u32) = soroban_sdk::FromVal::from_val(&env, &data);
-        assert_eq!(old_ver, 1);
-        assert_eq!(new_ver, 2);
+        let _ = data;
+        let topics: soroban_sdk::Vec<Val> =
+            soroban_sdk::vec![&env, events::migrated(&env).into_val(&env)];
+        let new_version_data: Val = (1u32, 2u32).into_val(&env);
+        assert_eq!(
+            env.events().all(),
+            soroban_sdk::vec![&env, (contract_id.clone(), topics, new_version_data)]
+        );
     }
 
     #[test]
@@ -1987,8 +2040,7 @@ mod test {
 
         env.ledger().set_timestamp(1_000);
 
-        let mut csprng = OsRng;
-        let signing_key = SigningKey::generate(&mut csprng);
+        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
         let session_pk = BytesN::from_array(&env, &signing_key.verifying_key().to_bytes());
 
         let expires_at = env.ledger().timestamp() + 10_000;
@@ -2091,20 +2143,15 @@ mod test {
         init(&env, &client, &owner);
         env.mock_all_auths();
 
-        // SHA-256 of the empty WASM blob registered by default in the test environment.
-        let current_wasm_hash = BytesN::from_array(
-            &env,
-            &[
-                0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f,
-                0xb9, 0x24, 0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b,
-                0x78, 0x52, 0xb8, 0x55,
-            ],
-        );
+        let current_wasm_hash = match contract_id.executable() {
+            Some(soroban_sdk::Executable::Wasm(hash)) => hash,
+            other => panic!("expected wasm executable, got {other:?}"),
+        };
 
         let result = client.try_upgrade(&current_wasm_hash);
         assert!(
             result.is_ok(),
-            "re-upgrading to the already-deployed wasm hash is allowed as a no-op"
+            "re-upgrading to the already-deployed wasm hash is allowed as a no-op: {result:?}"
         );
     }
 
@@ -2174,8 +2221,8 @@ mod test {
     }
 
     fn zero_contract_address(env: &Env) -> Address {
-        use soroban_sdk::xdr::{Hash, ScAddress};
-        Address::try_from_val(env, &ScAddress::Contract(Hash([0u8; 32]))).unwrap()
+        use soroban_sdk::xdr::{ContractId, Hash, ScAddress};
+        Address::try_from_val(env, &ScAddress::Contract(ContractId(Hash([0u8; 32])))).unwrap()
     }
 
     #[test]
@@ -2727,8 +2774,7 @@ mod test {
 
         env.ledger().set_timestamp(1_000);
 
-        let mut csprng = OsRng;
-        let signing_key = SigningKey::generate(&mut csprng);
+        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
         let session_pk = BytesN::from_array(&env, &signing_key.verifying_key().to_bytes());
 
         let expires_at = env.ledger().timestamp() + 10_000;
@@ -2779,8 +2825,7 @@ mod test {
 
         env.ledger().set_timestamp(1_000);
 
-        let mut csprng = OsRng;
-        let signing_key = SigningKey::generate(&mut csprng);
+        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
         let session_pk = BytesN::from_array(&env, &signing_key.verifying_key().to_bytes());
 
         let expires_at = env.ledger().timestamp() + 10_000;
@@ -2834,8 +2879,7 @@ mod test {
 
         env.ledger().set_timestamp(1_000);
 
-        let mut csprng = OsRng;
-        let signing_key = SigningKey::generate(&mut csprng);
+        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
         let session_pk = BytesN::from_array(&env, &signing_key.verifying_key().to_bytes());
 
         let expires_at = env.ledger().timestamp() + 10_000;
@@ -3123,7 +3167,7 @@ mod test {
 
         client.set_allowed_contracts(&session_pk, &Some(allowed.clone()));
 
-        let events = env.events().all();
+        let events = legacy_events(&env);
         let last_event = events.last().unwrap();
         assert_eq!(
             last_event.1,
@@ -3144,7 +3188,7 @@ mod test {
         let module = Address::generate(&env);
 
         client.register_module(&module);
-        let events = env.events().all();
+        let events = legacy_events(&env);
         let last_event = events.last().unwrap();
         assert_eq!(
             last_event.1,
@@ -3152,7 +3196,7 @@ mod test {
         );
 
         client.unregister_module(&module);
-        let events = env.events().all();
+        let events = legacy_events(&env);
         let last_event = events.last().unwrap();
         assert_eq!(
             last_event.1,

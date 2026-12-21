@@ -135,7 +135,7 @@ mod tests {
             metadata: None,
         };
         emit_proposed(&env, &proposal);
-        let events = env.events().all();
+        let events = env.events().all().events();
         assert!(events.len() >= 1);
     }
 
@@ -144,7 +144,7 @@ mod tests {
         let env = Env::default();
         let wasm_hash = BytesN::from_array(&env, &[2u8; 32]);
         emit_executed(&env, 1, wasm_hash.clone());
-        let events = env.events().all();
+        let events = env.events().all().events();
         assert!(events.len() >= 1);
     }
 
@@ -153,7 +153,7 @@ mod tests {
         let env = Env::default();
         emit_emergency_paused(&env, "maintenance");
         emit_emergency_resumed(&env);
-        let events = env.events().all();
+        let events = env.events().all().events();
         assert!(events.len() >= 2);
     }
 
@@ -162,7 +162,7 @@ mod tests {
         let env = Env::default();
         let signers = Vec::new(&env);
         emit_multisig_updated(&env, 2, &signers);
-        let events = env.events().all();
+        let events = env.events().all().events();
         assert!(events.len() >= 1);
     }
 
@@ -170,7 +170,7 @@ mod tests {
     fn test_emit_historical_rollup() {
         let env = Env::default();
         emit_historical_rollup(&env, 1, 10, 8, 2);
-        let events = env.events().all();
+        let events = env.events().all().events();
         assert!(events.len() >= 1);
     }
 }

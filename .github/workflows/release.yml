@@ -33,15 +33,15 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.120.0
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Add wasm32 target
-        run: rustup target add wasm32-unknown-unknown
+        run: rustup target add wasm32v1-none
 
       - name: Install Stellar CLI
         run: |
           mkdir -p ~/.local/bin
-          curl -L https://github.com/stellar/stellar-cli/releases/download/v22.0.1/stellar-cli-22.0.1-x86_64-unknown-linux-gnu.tar.gz \
+          curl -L https://github.com/stellar/stellar-cli/releases/download/v30.1.0/stellar-cli-30.1.0-x86_64-unknown-linux-gnu.tar.gz \
             | tar xz -C ~/.local/bin
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           stellar version
@@ -121,36 +121,36 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.120.0
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Add wasm32 target
-        run: rustup target add wasm32-unknown-unknown
+        run: rustup target add wasm32v1-none
 
       - name: Install Stellar CLI
         run: |
           mkdir -p ~/.local/bin
-          curl -L https://github.com/stellar/stellar-cli/releases/download/v22.0.1/stellar-cli-22.0.1-x86_64-unknown-linux-gnu.tar.gz \
+          curl -L https://github.com/stellar/stellar-cli/releases/download/v30.1.0/stellar-cli-30.1.0-x86_64-unknown-linux-gnu.tar.gz \
             | tar xz -C ~/.local/bin
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           stellar version
 
       - name: Build contracts
         working-directory: ./contracts
-        run: cargo build --target wasm32-unknown-unknown --release
+        run: cargo build --target wasm32v1-none --release
 
       - name: Optimize contracts
         working-directory: ./contracts
         run: |
           stellar contract optimize \
-            --wasm account/target/wasm32-unknown-unknown/release/ancore_account.wasm \
-            --output account/target/wasm32-unknown-unknown/release/ancore_account.optimized.wasm
+            --wasm account/target/wasm32v1-none/release/ancore_account.wasm \
+            --output account/target/wasm32v1-none/release/ancore_account.optimized.wasm
 
       - name: Upload contract artifacts
         uses: actions/upload-artifact@v7
         with:
           name: contracts
           path: |
-            contracts/account/target/wasm32-unknown-unknown/release/*.wasm
+            contracts/account/target/wasm32v1-none/release/*.wasm
 
   # ── Create GitHub release ────────────────────────────────────────────────
   github-release:
