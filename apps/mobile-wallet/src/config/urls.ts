@@ -34,15 +34,20 @@ const AI_AGENT_URLS: Record<MobileServiceEnvironment, string> = {
 
 const ALLOWED_SCHEMES = ['http:', 'https:'];
 
+const isMobileServiceEnvironment = (value: string | undefined): value is MobileServiceEnvironment =>
+  value === 'development' || value === 'staging' || value === 'production';
+
 export function resolveServiceEnvironment(
   network: string,
-  nodeEnv?: string
+  _nodeEnv?: string,
+  explicitEnv?: string
 ): MobileServiceEnvironment {
-  if (nodeEnv === 'production' && network === 'mainnet') {
-    return 'production';
+  const requestedEnv = explicitEnv?.trim().toLowerCase();
+  if (isMobileServiceEnvironment(requestedEnv)) {
+    return requestedEnv;
   }
   if (network === 'mainnet') {
-    return 'staging';
+    return 'production';
   }
   return 'development';
 }
@@ -112,7 +117,7 @@ export function resolveServiceUrls(
   network: string,
   nodeEnv?: string
 ): ServiceUrlConfig {
-  const environment = resolveServiceEnvironment(network, nodeEnv);
+  const environment = resolveServiceEnvironment(network, nodeEnv, source.ANCORE_MOBILE_ENV);
 
   return {
     indexerUrl:

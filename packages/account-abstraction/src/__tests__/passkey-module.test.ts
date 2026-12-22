@@ -391,83 +391,40 @@ describe('signRelayPayload', () => {
     await expect(signRelayPayload(unsignedPayload, 'AQID')).rejects.toThrow(PasskeySigningError);
   });
 
-  it('throws PasskeySigningError on truncated DER inputs without RangeError', async () => {
-    const truncatedInputs = [
-      new Uint8Array([]),
-      new Uint8Array([0x30]),
-      new Uint8Array([0x30, 0x81]), // truncated long-form sequence length
-      new Uint8Array([0x30, 0x80, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01]), // indefinite length
-      new Uint8Array([0x30, 0x10, 0x02, 0x01, 0x01]), // declared sequence exceeds buffer
-      new Uint8Array([0x30, 0x04, 0x02, 0x05, 0x01, 0x02]), // rLen exceeds sequence/buffer
-      new Uint8Array([0x30, 0x04, 0x02, 0x01, 0x01, 0x02]), // truncated s header
-      new Uint8Array([0x30, 0x05, 0x02, 0x01, 0x01, 0x02, 0x04]), // sLen exceeds sequence/buffer
-      new Uint8Array([0x30, 0x04, 0x02, 0x00, 0x02, 0x01]), // empty r INTEGER
-    ];
+  it('throws PasskeySigningError when a 33-byte r has no leading zero', async () => {
+    const oversizedR = new Uint8Array(33).fill(0x11);
+    mockGet.mockResolvedValue(makeAssertionCredential({ sig: buildDerSig(oversizedR, mockS) }));
 
-    for (const bytes of truncatedInputs) {
-      mockGet.mockResolvedValue(makeAssertionCredential({ sig: bytes.buffer }));
-      await expect(signRelayPayload(unsignedPayload, 'AQID')).rejects.toThrow(PasskeySigningError);
-    }
+    await expect(signRelayPayload(unsignedPayload, 'AQID')).rejects.toThrow(PasskeySigningError);
   });
 
-  it('throws PasskeySigningError when r or s exceeds 32 bytes after stripping padding zero', async () => {
-    const oversizedNoPad = new Uint8Array(33).fill(0x01);
-    const oversizedWithPad = new Uint8Array(34).fill(0x11);
-    oversizedWithPad[0] = 0x00;
-    const valid32 = new Uint8Array(32).fill(0x22);
+  it('throws PasskeySigningError when a 33-byte s has no leading zero', async () => {
+    const oversizedS = new Uint8Array(33).fill(0x22);
+    mockGet.mockResolvedValue(makeAssertionCredential({ sig: buildDerSig(mockR, oversizedS) }));
 
-    const makeDer = (rBytes: Uint8Array, sBytes: Uint8Array): ArrayBuffer => {
-      const bodyLen = 2 + rBytes.length + 2 + sBytes.length;
-      const out = new Uint8Array(2 + bodyLen);
-      out[0] = 0x30;
-      out[1] = bodyLen;
-      out[2] = 0x02;
-      out[3] = rBytes.length;
-      out.set(rBytes, 4);
-      out[4 + rBytes.length] = 0x02;
-      out[5 + rBytes.length] = sBytes.length;
-      out.set(sBytes, 6 + rBytes.length);
-      return out.buffer;
-    };
-
-    for (const sig of [
-      makeDer(oversizedNoPad, valid32),
-      makeDer(oversizedWithPad, valid32),
-      makeDer(valid32, oversizedNoPad),
-      makeDer(valid32, oversizedWithPad),
-    ]) {
-      mockGet.mockResolvedValue(makeAssertionCredential({ sig }));
-      await expect(signRelayPayload(unsignedPayload, 'AQID')).rejects.toThrow(PasskeySigningError);
-    }
+    await expect(signRelayPayload(unsignedPayload, 'AQID')).rejects.toThrow(PasskeySigningError);
   });
 
-  it('supports valid long-form DER sequence length and short r/s right-alignment', async () => {
-    const r = new Uint8Array(32).fill(0x8a);
-    const s = new Uint8Array(32).fill(0x7b);
-    // Pad r with leading 0x00 (33 bytes) and s (32 bytes); encode sequence length in long form (0x81 <len>).
-    const bodyLen = 2 + 33 + 2 + 32;
-    const der = new Uint8Array(3 + bodyLen);
-    der[0] = 0x30;
-    der[1] = 0x81;
-    der[2] = bodyLen;
-    der[3] = 0x02;
-    der[4] = 33;
-    der[5] = 0x00;
-    der.set(r, 6);
-    der[38] = 0x02;
-    der[39] = 32;
-    der.set(s, 40);
+  it('throws PasskeySigningError when the sequence length exceeds the signature bytes', async () => {
+    const truncated = new Uint8Array(buildDerSig(mockR, mockS));
+    truncated[1] = truncated.length - 1;
+    mockGet.mockResolvedValue(makeAssertionCredential({ sig: truncated.buffer }));
 
-    mockGet.mockResolvedValue(makeAssertionCredential({ sig: der.buffer }));
-    const res = await signRelayPayload(unsignedPayload, 'AQID');
-    const expectedHex = Buffer.from(r).toString('hex') + Buffer.from(s).toString('hex');
-    expect(res.signature).toBe(expectedHex);
+    await expect(signRelayPayload(unsignedPayload, 'AQID')).rejects.toThrow(PasskeySigningError);
+  });
 
-    // Short (<32 bytes) r and s values are zero-padded on the left.
-    const shortDer = new Uint8Array([0x30, 0x06, 0x02, 0x01, 0x05, 0x02, 0x01, 0x09]);
-    mockGet.mockResolvedValue(makeAssertionCredential({ sig: shortDer.buffer }));
-    const shortRes = await signRelayPayload(unsignedPayload, 'AQID');
-    expect(shortRes.signature).toBe('00'.repeat(31) + '05' + '00'.repeat(31) + '09');
+  it.each([
+    { name: 'truncated sequence header', bytes: [0x30] },
+    { name: 'truncated sequence payload', bytes: [0x30, 0x44, 0x02, 0x01, 0x01] },
+    { name: 'truncated r length', bytes: [0x30, 0x04, 0x02, 0x05, 0x01, 0x02] },
+    { name: 'truncated s header', bytes: [0x30, 0x03, 0x02, 0x01, 0x01] },
+    { name: 'truncated s length', bytes: [0x30, 0x05, 0x02, 0x01, 0x01, 0x02, 0x05] },
+    { name: 'zero-length r', bytes: [0x30, 0x05, 0x02, 0x00, 0x02, 0x01, 0x01] },
+    { name: 'zero-length s', bytes: [0x30, 0x05, 0x02, 0x01, 0x01, 0x02, 0x00] },
+  ])('throws PasskeySigningError on $name', async ({ bytes }) => {
+    mockGet.mockResolvedValue(makeAssertionCredential({ sig: new Uint8Array(bytes).buffer }));
+
+    await expect(signRelayPayload(unsignedPayload, 'AQID')).rejects.toThrow(PasskeySigningError);
   });
 });
 

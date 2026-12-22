@@ -1,9 +1,10 @@
-import { envSchema, parseEnv } from '../env';
+import { envSchema, getStellarNetworkLabel, parseEnv } from '../env';
 
 const VALID_ENV = {
   VITE_RELAYER_URL: 'http://localhost:3000',
   VITE_INDEXER_BASE_URL: 'http://localhost:4000',
   VITE_STATEMENT_PDF_EXPORT: 'false' as const,
+  VITE_STELLAR_NETWORK: 'testnet' as const,
   VITE_HORIZON_URL: 'https://horizon-testnet.stellar.org',
   VITE_DEMO_MODE: 'false' as const,
 };
@@ -49,6 +50,34 @@ describe('env schema', () => {
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.data.VITE_HORIZON_URL).toBe('https://horizon-testnet.stellar.org');
+      }
+    });
+
+    it('derives the default VITE_HORIZON_URL from VITE_STELLAR_NETWORK', () => {
+      const { VITE_HORIZON_URL: _, ...rest } = VALID_ENV;
+
+      const mainnet = envSchema.safeParse({ ...rest, VITE_STELLAR_NETWORK: 'mainnet' });
+      expect(mainnet.success).toBe(true);
+      if (mainnet.success) {
+        expect(mainnet.data.VITE_HORIZON_URL).toBe('https://horizon.stellar.org');
+      }
+
+      const futurenet = envSchema.safeParse({ ...rest, VITE_STELLAR_NETWORK: 'futurenet' });
+      expect(futurenet.success).toBe(true);
+      if (futurenet.success) {
+        expect(futurenet.data.VITE_HORIZON_URL).toBe('https://horizon-futurenet.stellar.org');
+      }
+    });
+
+    it('keeps an explicit VITE_HORIZON_URL when provided', () => {
+      const result = envSchema.safeParse({
+        ...VALID_ENV,
+        VITE_STELLAR_NETWORK: 'mainnet',
+        VITE_HORIZON_URL: 'https://horizon.custom.example',
+      });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.VITE_HORIZON_URL).toBe('https://horizon.custom.example');
       }
     });
 
@@ -130,6 +159,26 @@ describe('env schema', () => {
       }
     });
 
+    it('fails for an unrecognised VITE_STELLAR_NETWORK value', () => {
+      const result = envSchema.safeParse({ ...VALID_ENV, VITE_STELLAR_NETWORK: 'public' });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        const paths = result.error.issues.map((i) => i.path.join('.'));
+        expect(paths).toContain('VITE_STELLAR_NETWORK');
+      }
+    });
+
+    it('fails when VITE_STELLAR_NETWORK is missing', () => {
+      const rest: Partial<typeof VALID_ENV> = { ...VALID_ENV };
+      delete rest.VITE_STELLAR_NETWORK;
+      const result = envSchema.safeParse(rest);
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        const paths = result.error.issues.map((i) => i.path.join('.'));
+        expect(paths).toContain('VITE_STELLAR_NETWORK');
+      }
+    });
+
     it('error messages are descriptive for invalid URL', () => {
       const result = envSchema.safeParse({ ...VALID_ENV, VITE_RELAYER_URL: 'not-a-url' });
       expect(result.success).toBe(false);
@@ -148,8 +197,15 @@ describe('parseEnv()', () => {
     expect(env.VITE_RELAYER_URL).toBe('http://localhost:3000');
     expect(env.VITE_INDEXER_BASE_URL).toBe('http://localhost:4000');
     expect(env.VITE_STATEMENT_PDF_EXPORT).toBe('false');
+    expect(env.VITE_STELLAR_NETWORK).toBe('testnet');
     expect(env.VITE_HORIZON_URL).toBe('https://horizon-testnet.stellar.org');
     expect(env.VITE_DEMO_MODE).toBe('false');
+  });
+
+  it('maps each Stellar network to its display label', () => {
+    expect(getStellarNetworkLabel('testnet')).toBe('Testnet');
+    expect(getStellarNetworkLabel('futurenet')).toBe('Futurenet');
+    expect(getStellarNetworkLabel('mainnet')).toBe('Mainnet');
   });
 
   it('throws when DEV is true and config is invalid', () => {

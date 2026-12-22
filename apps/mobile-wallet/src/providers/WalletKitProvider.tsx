@@ -324,16 +324,33 @@ export const WalletKitProvider: React.FC<WalletKitProviderProps> = ({
         return;
       }
 
-      if (method === 'stellar_signXDR' || method === 'stellar_signAndSubmitXDR') {
-        const request = parseSignXdrRequest({
-          id: event.id,
-          topic: event.topic,
-          method,
-          params: params as SignXdrRequest['params'],
-          session: event.session ?? getAllSessions()[event.topic],
-        });
-        setSignXdrStatus('pending');
-        setPendingSignXdr(request);
+      if (
+        method === 'stellar_signXDR' ||
+        method === 'stellar_signAndSubmitXDR' ||
+        method === 'stellar_signMessage'
+      ) {
+        try {
+          const request = parseSignXdrRequest({
+            id: event.id,
+            topic: event.topic,
+            method,
+            params: params as SignXdrRequest['params'],
+            session: event.session ?? getAllSessions()[event.topic],
+          });
+          setSignXdrStatus('pending');
+          setPendingSignXdr(request);
+        } catch (error) {
+          if (!walletKit) return;
+          const message = error instanceof Error ? error.message : 'Invalid sign XDR request';
+          await respondSessionRequest({
+            topic: event.topic,
+            response: {
+              id: event.id,
+              jsonrpc: '2.0',
+              error: { code: 4001, message },
+            },
+          }).catch(() => undefined);
+        }
         return;
       }
 

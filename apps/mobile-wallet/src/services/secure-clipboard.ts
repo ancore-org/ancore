@@ -11,23 +11,33 @@
  * Do NOT use for non-sensitive data like display names or URLs.
  */
 
-let clipboardModule: typeof import('@react-native-clipboard/clipboard') | null = null;
+type ClipboardApi = {
+  setString: (value: string) => void | Promise<void>;
+};
+
+type ClipboardModuleNamespace = ClipboardApi & {
+  default?: ClipboardApi;
+};
+
+let clipboardModule: ClipboardApi | null = null;
 let activeTimer: ReturnType<typeof setTimeout> | null = null;
 
-async function getClipboard() {
+async function getClipboard(): Promise<ClipboardApi> {
   if (!clipboardModule) {
+    let loaded: ClipboardModuleNamespace;
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      clipboardModule = require('@react-native-clipboard/clipboard');
+      loaded = require('@react-native-clipboard/clipboard') as ClipboardModuleNamespace;
     } catch {
-      // Fallback for test environments where the native module isn't available
-      clipboardModule = {
-        setString: async (_value: string) => {
-          /* noop */
-        },
-        getString: async () => '',
-      } as { setString: (v: string) => Promise<void>; getString: () => Promise<string> };
+      throw new Error('Secure clipboard module is unavailable');
     }
+    // The package exposes a default export; accept a flat namespace as well for
+    // bundlers and test doubles that unwrap CommonJS modules.
+    const clipboard = loaded.default ?? loaded;
+    if (typeof clipboard.setString !== 'function') {
+      throw new Error('Secure clipboard module is unavailable');
+    }
+    clipboardModule = clipboard;
   }
   return clipboardModule;
 }
@@ -45,7 +55,6 @@ export async function copySecure(value: string, clearAfterMs = 60_000): Promise<
   }
 
   const Clipboard = await getClipboard();
-  if (!Clipboard) return;
   await Clipboard.setString(value);
 
   activeTimer = setTimeout(async () => {
@@ -68,7 +77,6 @@ export async function clearClipboard(): Promise<void> {
   }
 
   const Clipboard = await getClipboard();
-  if (!Clipboard) return;
   try {
     await Clipboard.setString('');
   } catch {

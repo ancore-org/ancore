@@ -45,6 +45,8 @@ pub mod codes {
     pub const SERVICE_UNAVAILABLE: &str = "SERVICE_UNAVAILABLE";
 }
 
+const POSTGRES_QUERY_CANCELED: &str = "57014";
+
 #[derive(Error, Debug)]
 pub enum ApiError {
     #[error("Invalid cursor: {0}")]
@@ -101,8 +103,8 @@ impl IntoResponse for ApiError {
                     } else if err
                         .as_database_error()
                         .and_then(|db_err| db_err.code())
-                        .map(|c| c == "57014")
-                        .unwrap_or(false)
+                        .as_deref()
+                        == Some(POSTGRES_QUERY_CANCELED)
                     {
                         (
                             StatusCode::GATEWAY_TIMEOUT,
@@ -146,6 +148,38 @@ pub type Result<T> = std::result::Result<T, ApiError>;
 mod tests {
     use super::*;
     use http_body_util::BodyExt;
+    use sqlx::error::{DatabaseError, ErrorKind};
+    use std::{borrow::Cow, error::Error as StdError};
+
+    #[derive(Debug, Error)]
+    #[error("canceling statement due to statement timeout")]
+    struct StatementTimeout;
+
+    impl DatabaseError for StatementTimeout {
+        fn message(&self) -> &str {
+            "canceling statement due to statement timeout"
+        }
+
+        fn code(&self) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed("57014"))
+        }
+
+        fn as_error(&self) -> &(dyn StdError + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn StdError + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn StdError + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> ErrorKind {
+            ErrorKind::Other
+        }
+    }
 
     async fn respond(err: ApiError) -> (StatusCode, serde_json::Value) {
         let response = err.into_response();
@@ -189,6 +223,20 @@ mod tests {
         let (status, body) = respond(ApiError::Database(sqlx::Error::PoolTimedOut)).await;
         assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);
         assert_eq!(body["code"], codes::QUERY_TIMEOUT);
+    }
+
+    #[tokio::test]
+    async fn postgres_statement_timeout_maps_to_504() {
+        let error = sqlx::Error::Database(Box::new(StatementTimeout));
+        let (status, body) = respond(error.into()).await;
+        assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "code": codes::QUERY_TIMEOUT,
+                "message": "Database query timed out",
+            })
+        );
     }
 
     #[tokio::test]

@@ -6,25 +6,33 @@ import { z } from 'zod';
 
 /**
  * Zod schema for SessionKeyPolicy runtime validation.
- * - expiresAt must be a positive integer (future Unix timestamp in ms)
- * - permissions must be a non-negative integer bitmask
+ * - expiresAt must be a positive integer in the future (Unix timestamp in ms)
+ * - permissions must be an integer bitmask between 1 and 15
  * - allowedContracts is an optional array of C-address strings
  * - maxAmountPerCall is an optional numeric string
  */
-export const SessionKeyPolicySchema = z.object({
-  expiresAt: z
-    .number()
-    .int()
-    .positive('expiresAt must be a positive integer (Unix timestamp in ms)'),
-  permissions: z.number().int().nonnegative('permissions must be a non-negative integer bitmask'),
-  allowedContracts: z
-    .array(z.string().regex(/^C[A-Z0-9]{55}$/, 'Invalid contract C-address'))
-    .optional(),
-  maxAmountPerCall: z
-    .string()
-    .regex(/^\d+(\.\d+)?$/, 'maxAmountPerCall must be a numeric string')
-    .optional(),
-});
+export const SessionKeyPolicySchema = z
+  .object({
+    expiresAt: z
+      .number()
+      .int()
+      .positive('expiresAt must be a positive integer (Unix timestamp in ms)'),
+    permissions: z
+      .number()
+      .int()
+      .min(1, 'permissions must be an integer bitmask between 1 and 15')
+      .max(15, 'permissions must be an integer bitmask between 1 and 15'),
+    allowedContracts: z
+      .array(z.string().regex(/^C[A-Z2-7]{55}$/, 'Invalid contract C-address'))
+      .optional(),
+    maxAmountPerCall: z
+      .string()
+      .regex(/^\d+(\.\d+)?$/, 'maxAmountPerCall must be a numeric string')
+      .optional(),
+  })
+  .refine((policy) => policy.expiresAt > Date.now(), {
+    message: 'expiresAt must be in the future',
+  });
 
 export type SessionKeyPolicyFromSchema = z.infer<typeof SessionKeyPolicySchema>;
 

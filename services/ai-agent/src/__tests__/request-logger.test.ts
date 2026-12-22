@@ -72,7 +72,7 @@ describe('Request Logger Middleware', () => {
         accountId: stellarSecret,
       });
 
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(400);
 
     const requestCompleteCall = infoSpy.mock.calls.find(
       ([, message]) => message === 'request_complete'

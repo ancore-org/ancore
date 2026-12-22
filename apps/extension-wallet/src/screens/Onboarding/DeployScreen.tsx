@@ -9,7 +9,11 @@ import {
   Wallet,
   ExternalLink,
 } from 'lucide-react';
-import { getTransactionExplorerLink } from '@/utils/explorer-links';
+import {
+  getStellarNetworkLabel,
+  getTransactionExplorerLink,
+  type StellarNetwork,
+} from '@/utils/explorer-links';
 
 /**
  * DeployScreen props
@@ -25,6 +29,8 @@ export interface DeployScreenProps {
   txHash?: string;
   /** True when the contract already existed on-chain (reimport path). */
   alreadyDeployed?: boolean;
+  /** Network the account is being deployed to. */
+  network?: StellarNetwork;
 }
 
 /**
@@ -84,11 +90,13 @@ export function DeployScreen({
   status = 'idle',
   txHash,
   alreadyDeployed = false,
+  network = 'testnet',
 }: DeployScreenProps) {
   const isDeploying = status === 'deploying' || status === 'funding' || status === 'initializing';
   const isSuccess = status === 'success';
   const hasError = status === 'error' || error;
-  const explorerLink = txHash ? getTransactionExplorerLink(txHash, 'testnet') : null;
+  const networkLabel = getStellarNetworkLabel(network);
+  const explorerLink = txHash ? getTransactionExplorerLink(txHash, network) : null;
 
   // Determine which steps are complete
   const completedSteps = React.useMemo(() => {
@@ -148,7 +156,7 @@ export function DeployScreen({
                 ? 'Your wallet has been successfully created and is ready to use.'
                 : hasError
                   ? 'Something went wrong during deployment. Please try again.'
-                  : 'Click the button below to deploy your account contract to Stellar testnet.'}
+                  : `Click the button below to deploy your account contract to Stellar ${networkLabel.toLowerCase()}.`}
           </p>
         </div>
 
@@ -216,8 +224,8 @@ export function DeployScreen({
           <div className="wallet-status-success mx-auto mt-6 max-w-sm space-y-3 rounded-xl border p-4">
             <p className="text-center text-sm">
               {alreadyDeployed
-                ? 'We found your existing smart account on Stellar testnet — no redeploy needed.'
-                : 'Your smart wallet is now ready to use on Stellar testnet!'}
+                ? `We found your existing smart account on Stellar ${networkLabel.toLowerCase()} — no redeploy needed.`
+                : `Your smart wallet is now ready to use on Stellar ${networkLabel.toLowerCase()}!`}
             </p>
             {explorerLink && (
               <div className="space-y-1">
@@ -271,7 +279,7 @@ export function DeployScreen({
                 ) : (
                   <>
                     <Rocket className="w-5 h-5" />
-                    Deploy to Testnet
+                    Deploy to {networkLabel}
                   </>
                 )}
               </button>
@@ -282,7 +290,7 @@ export function DeployScreen({
         {/* Network Info */}
         <div className="mt-4 text-center">
           <p className="text-xs text-muted-foreground">
-            Deploying to <span className="font-medium">Stellar Testnet</span>
+            Deploying to <span className="font-medium">Stellar {networkLabel}</span>
           </p>
         </div>
       </div>

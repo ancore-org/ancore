@@ -80,4 +80,18 @@ describe('AddressInput (standalone)', () => {
     expect(input).toHaveAttribute('autocorrect', 'off');
     expect(input).toHaveAttribute('autocapitalize', 'none');
   });
+
+  it('keeps the internal error reference when a consumer supplies aria-describedby', () => {
+    render(
+      <>
+        <p id="address-hint">Enter a Stellar address</p>
+        <AddressInput label="Address" error="Address is required" aria-describedby="address-hint" />
+      </>
+    );
+    const input = screen.getByLabelText('Address');
+    const error = screen.getByRole('alert');
+    const describedBy = input.getAttribute('aria-describedby')?.split(' ') ?? [];
+    expect(describedBy).toEqual(expect.arrayContaining(['address-hint', error.id]));
+    expect(document.getElementById(error.id)).toBe(error);
+  });
 });

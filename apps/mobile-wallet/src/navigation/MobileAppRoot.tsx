@@ -58,13 +58,17 @@ function SettingsPanel({ onLock }: { onLock: () => void }) {
   );
 }
 
-export function MobileAppRoot({ env = {} }: { env?: Record<string, string | undefined> }) {
+const DEFAULT_ENV: Record<string, string | undefined> = {};
+
+export function MobileAppRoot({ env = DEFAULT_ENV }: { env?: Record<string, string | undefined> }) {
   const [phase, setPhase] = useState<AppPhase>('loading');
   const [mainRoute, setMainRoute] = useState<MainRoute>('account');
   const [activeAccount, setActiveAccount] = useState<string | undefined>();
+  const [signingError, setSigningError] = useState<string | null>(null);
   const [isCompromised, setIsCompromised] = useState(false);
   const [warningBypassed, setWarningBypassed] = useState(false);
   const bootstrap = useMemo(() => bootstrapMobileWallet(resolveMobileWalletEnv(env)), [env]);
+  useEffect(() => () => bootstrap.dispose(), [bootstrap]);
   const gate = useAppGate({
     configUrl: bootstrap.environment.remoteConfigUrl,
     appVersion: bootstrap.environment.appVersion,
@@ -88,14 +92,17 @@ export function MobileAppRoot({ env = {} }: { env?: Record<string, string | unde
   useEffect(() => {
     if (phase !== 'main') {
       setActiveAccount(undefined);
+      setSigningError(null);
       return;
     }
     void getSigningKeypair()
       .then((keypair) => {
         setActiveAccount(buildStellarAccountId(activeChain, keypair.publicKey()));
+        setSigningError(null);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         setActiveAccount(undefined);
+        setSigningError(error instanceof Error ? error.message : 'Failed to access signing key');
       });
   }, [phase, activeChain]);
   const passwordService = useMemo<IPasswordAuthService>(
@@ -175,6 +182,7 @@ export function MobileAppRoot({ env = {} }: { env?: Record<string, string | unde
         ]}
         onNavigate={(route) => setMainRoute(route === 'settings' ? 'settings' : 'account')}
       >
+        {signingError ? <p role="alert">Signing key unavailable: {signingError}</p> : null}
         {mainRoute === 'settings' ? (
           <SettingsPanel onLock={handleLock} />
         ) : (

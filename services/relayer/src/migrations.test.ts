@@ -18,6 +18,12 @@ describe('runMigrations', () => {
       .mockResolvedValueOnce({ rowCount: 0 })
       .mockResolvedValueOnce({})
       .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ rowCount: 0 })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({ rowCount: 0 })
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({})
       .mockResolvedValueOnce({});
     const release = jest.fn();
     const pool = {
@@ -27,7 +33,7 @@ describe('runMigrations', () => {
 
     await runMigrations(pool, '/migrations');
 
-    expect(readFile).toHaveBeenCalledTimes(2);
+    expect(readFile).toHaveBeenCalledTimes(4);
     expect(query).toHaveBeenCalledWith('COMMIT');
     expect(release).toHaveBeenCalledTimes(1);
   });

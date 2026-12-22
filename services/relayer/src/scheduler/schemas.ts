@@ -1,3 +1,4 @@
+import { TransferPolicySchema } from '@ancore/types';
 import { z } from 'zod';
 
 const stellarAddressSchema = z
@@ -22,6 +23,14 @@ export const relayPayloadSchema = z.object({
   nonce: z.number().int().nonnegative(),
 });
 
+export const scheduledTransferPolicySchema = z.object({
+  policy: TransferPolicySchema,
+  todayTotal: z.number().nonnegative().default(0),
+  stepUpConfirmed: z.boolean().optional(),
+});
+
+export type ScheduledTransferPolicy = z.infer<typeof scheduledTransferPolicySchema>;
+
 export const createScheduledTransferSchema = z
   .object({
     accountAddress: stellarAddressSchema,
@@ -36,10 +45,23 @@ export const createScheduledTransferSchema = z
       errorMap: () => ({ message: 'Explicit user approval is required' }),
     }),
     relayPayload: relayPayloadSchema,
+    transferPolicy: scheduledTransferPolicySchema.optional(),
   })
   .refine((data) => new Date(data.startAt).getTime() >= Date.now() - 60_000, {
     message: 'startAt must be in the future',
     path: ['startAt'],
+  })
+  .superRefine((data, ctx) => {
+    const parameters = data.relayPayload.parameters;
+    for (const field of ['to', 'amount', 'asset'] as const) {
+      if (parameters[field] !== data[field]) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['relayPayload', 'parameters', field],
+          message: `relayPayload.parameters.${field} must match top-level ${field}`,
+        });
+      }
+    }
   });
 
 export type CreateScheduledTransferInput = z.infer<typeof createScheduledTransferSchema>;
@@ -61,10 +83,12 @@ export interface ScheduledTransfer {
   note?: string;
   userApprovedAt: string;
   relayPayload: RelayPayload;
+  transferPolicy?: ScheduledTransferPolicy;
   consecutiveFailures: number;
   createdAt: string;
   updatedAt: string;
   lastExecutionAt?: string;
+  failureReason?: string;
 }
 
 export interface ScheduledTransferExecutionLog {

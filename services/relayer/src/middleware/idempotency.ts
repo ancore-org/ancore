@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Request, Response, NextFunction } from 'express';
 import type { IdempotencyStoreContract, AnyIdempotencyStore } from '../store/idempotency';
 import { rootLogger } from '../logging';
@@ -9,12 +10,16 @@ import { rootLogger } from '../logging';
  * Behaviour:
  *  - If the `idempotency-key` header is absent the request is passed through
  *    unchanged (idempotency is opt-in).
- *  - If the key is present and a cached response exists, the stored status
- *    code and body are replayed immediately — the downstream handler is
- *    never called.
+ *  - Cache keys are scoped to the authenticated caller (`res.locals.callerId`)
+ *    so callers cannot read or replay each other's cached responses.
+ *  - If the key is present and a cached response exists with the same request
+ *    body hash, the stored status code and body are replayed immediately — the
+ *    downstream handler is never called.
+ *  - If the key is reused with a different request body, the request is
+ *    rejected with 422 and the cached response is left untouched.
  *  - If the key is present but no cache entry exists, the response is
- *    intercepted after the handler runs, stored under the key, then flushed
- *    normally.
+ *    intercepted after the handler runs, stored under the scoped key, then
+ *    flushed normally.
  *
  * @example
  * ```ts
@@ -32,9 +37,24 @@ export function createIdempotencyMiddleware(store: IdempotencyStoreContract | An
       }
 
       const key = rawKey.trim();
+      const callerId =
+        typeof res.locals['callerId'] === 'string' && res.locals['callerId'] !== ''
+          ? res.locals['callerId']
+          : 'anonymous';
+      const scopedKey = `${callerId}:${key}`;
+      const requestHash = createHash('sha256')
+        .update(JSON.stringify(req.body ?? null))
+        .digest('hex');
 
-      const cached = await store.get(key);
+      const cached = await store.get(scopedKey);
       if (cached) {
+        if (cached.requestHash && cached.requestHash !== requestHash) {
+          res.status(422).json({
+            error: 'IDEMPOTENCY_CONFLICT',
+            message: 'Idempotency key was already used with a different request body',
+          });
+          return;
+        }
         // Replay the original response deterministically.
         res.status(cached.statusCode).json(cached.body);
         return;
@@ -44,14 +64,14 @@ export function createIdempotencyMiddleware(store: IdempotencyStoreContract | An
       const originalJson = res.json.bind(res) as (body: unknown) => Response;
       res.json = function (body: unknown): Response {
         if (res.statusCode >= 200 && res.statusCode < 300) {
-          void Promise.resolve(store.set(key, { statusCode: res.statusCode, body })).catch(
-            (error) => {
-              rootLogger.error(
-                { error: error instanceof Error ? error.message : String(error) },
-                'Failed to persist idempotency entry'
-              );
-            }
-          );
+          void Promise.resolve(
+            store.set(scopedKey, { statusCode: res.statusCode, body, requestHash })
+          ).catch((error) => {
+            rootLogger.error(
+              { error: error instanceof Error ? error.message : String(error) },
+              'Failed to persist idempotency entry'
+            );
+          });
         }
         return originalJson(body);
       };

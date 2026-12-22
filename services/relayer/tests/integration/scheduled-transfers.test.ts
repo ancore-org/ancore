@@ -23,7 +23,7 @@ function validScheduledTransferBody(startAt = futureIso()) {
     relayPayload: {
       sessionKey: VALID_KEY,
       operation: 'relay_execute' as const,
-      parameters: { accountAddress: ACCOUNT, to: RECIPIENT, amount: '10.5' },
+      parameters: { accountAddress: ACCOUNT, to: RECIPIENT, amount: '10.5', asset: 'XLM' },
       signature: VALID_SIG,
       nonce: 1,
     },
@@ -61,6 +61,19 @@ describe('Scheduled transfers API', () => {
 
     expect(res.status).toBe(201);
     expect(res.body.data.frequency).toBe('daily');
+  });
+
+  it('rejects a transfer whose display fields differ from relayPayload.parameters', async () => {
+    const body = validScheduledTransferBody();
+    body.relayPayload.parameters.to = 'GCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC';
+
+    const res = await request(makeApp())
+      .post('/api/v1/scheduled-transfers')
+      .set('Authorization', 'Bearer token')
+      .send(body);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('VALIDATION_ERROR');
   });
 
   it('rejects create without explicit user approval', async () => {

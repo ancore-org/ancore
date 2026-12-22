@@ -14,7 +14,14 @@ export interface TransactionHistoryProps extends React.HTMLAttributes<HTMLDivEle
 
 function LoadingState() {
   return (
-    <div className="space-y-3" aria-label="Loading transactions">
+    <div
+      className="space-y-3"
+      role="status"
+      aria-busy="true"
+      aria-live="polite"
+      aria-label="Loading transactions"
+    >
+      <span className="sr-only">Loading transactions</span>
       {Array.from({ length: 4 }).map((_, index) => (
         <div
           key={index}

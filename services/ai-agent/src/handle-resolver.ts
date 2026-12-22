@@ -15,20 +15,60 @@ import {
  * `handleResolutionResponseSchema` from @ancore/types.
  */
 
+export const HANDLE_RESOLVER_TIMEOUT_MS = 5_000;
+
+/** Raised when the handle resolver does not respond before its timeout. */
+export class HandleResolverTimeoutError extends Error {
+  constructor(timeoutMs: number) {
+    super(`Handle resolution timed out after ${timeoutMs}ms`);
+    this.name = 'HandleResolverTimeoutError';
+  }
+}
+
 export interface ServiceHandleResolverOptions {
   endpoint?: string;
   fetcher?: typeof fetch;
+  timeoutMs?: number;
+}
+
+async function fetchWithTimeout(
+  fetcher: typeof fetch,
+  url: string,
+  timeoutMs: number
+): Promise<Response> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  let onAbort: (() => void) | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(new HandleResolverTimeoutError(timeoutMs));
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+
+  try {
+    return await Promise.race([fetcher(url, { signal }), timeout]);
+  } catch (err) {
+    if (signal.aborted) {
+      throw new HandleResolverTimeoutError(timeoutMs);
+    }
+    throw err;
+  } finally {
+    if (onAbort) {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
 }
 
 export function createServiceHandleResolver({
   endpoint = process.env['HANDLE_RESOLVER_URL'] ?? '',
   fetcher = fetch,
+  timeoutMs = HANDLE_RESOLVER_TIMEOUT_MS,
 }: ServiceHandleResolverOptions = {}): HandleResolver {
   return async (handle: UsernameHandle) => {
     const normalized = normalizeUsernameHandle(handle);
     const separator = endpoint.includes('?') ? '&' : '?';
-    const response = await fetcher(
-      `${endpoint}${separator}handle=${encodeURIComponent(normalized)}`
+    const response = await fetchWithTimeout(
+      fetcher,
+      `${endpoint}${separator}handle=${encodeURIComponent(normalized)}`,
+      timeoutMs
     );
 
     if (response.status === 404) {

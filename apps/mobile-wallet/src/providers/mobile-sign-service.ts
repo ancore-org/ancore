@@ -67,11 +67,22 @@ export function createVaultSignService(options: CreateVaultSignServiceOptions = 
         throw new Error('Invalid auth entry XDR');
       }
 
+      const credentials = entry.credentials();
+      if (credentials.switch().name !== 'sorobanCredentialsAddress') {
+        throw new Error('Unsupported auth entry credentials');
+      }
+
+      const addressCredentials = credentials.address();
+      const preimage = xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
+        new xdr.HashIdPreimageSorobanAuthorization({
+          networkId: stellarHash(Buffer.from(networkPassphrase)),
+          nonce: addressCredentials.nonce(),
+          signatureExpirationLedger: addressCredentials.signatureExpirationLedger(),
+          invocation: entry.rootInvocation(),
+        })
+      );
       const kp = await getSigningKeypair();
-      const networkId = stellarHash(Buffer.from(networkPassphrase));
-      const entryBytes = entry.toXDR();
-      const payload = Buffer.concat([networkId, entryBytes]);
-      const signatureHash = stellarHash(payload);
+      const signatureHash = stellarHash(preimage.toXDR());
       const signature = kp.sign(signatureHash);
 
       return { signedAuthEntry: Buffer.from(signature).toString('base64') };

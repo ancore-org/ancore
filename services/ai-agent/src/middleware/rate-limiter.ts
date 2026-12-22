@@ -27,6 +27,8 @@ export function draftIntentRateLimiter(
   res: Response,
   next: NextFunction
 ): void | Response {
+  // req.ip resolves X-Forwarded-For only when the app's `trust proxy` setting
+  // is configured (TRUST_PROXY_HOPS in server.ts); otherwise it is the socket peer.
   const key = `ip:${req.ip || 'unknown'}`;
   const now = Date.now();
 

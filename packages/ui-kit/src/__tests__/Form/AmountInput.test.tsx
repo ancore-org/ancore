@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { AmountInput } from '@/components/Form/AmountInput';
@@ -77,6 +77,20 @@ describe('AmountInput (standalone)', () => {
     expect(onChange).toHaveBeenCalled();
   });
 
+  it('truncates input at a second decimal point instead of merging digits', () => {
+    render(<AmountInput label="Amount" />);
+    const input = screen.getByLabelText<HTMLInputElement>('Amount');
+
+    fireEvent.change(input, { target: { value: '1.2.3' } });
+    expect(input.value).toBe('1.2');
+
+    fireEvent.change(input, { target: { value: '1.2.3.4' } });
+    expect(input.value).toBe('1.2');
+
+    fireEvent.change(input, { target: { value: '12.34' } });
+    expect(input.value).toBe('12.34');
+  });
+
   it('has inputMode decimal for mobile keyboards', () => {
     render(<AmountInput label="Amount" />);
     expect(screen.getByLabelText('Amount')).toHaveAttribute('inputmode', 'decimal');
@@ -90,5 +104,19 @@ describe('AmountInput (standalone)', () => {
   it('renders with a controlled value', () => {
     render(<AmountInput label="Amount" value="42.5" onChange={() => {}} />);
     expect(screen.getByLabelText<HTMLInputElement>('Amount').value).toBe('42.5');
+  });
+
+  it('keeps the internal error reference when a consumer supplies aria-describedby', () => {
+    render(
+      <>
+        <p id="amount-hint">Enter an amount</p>
+        <AmountInput label="Amount" error="Insufficient balance" aria-describedby="amount-hint" />
+      </>
+    );
+    const input = screen.getByLabelText('Amount');
+    const error = screen.getByRole('alert');
+    const describedBy = input.getAttribute('aria-describedby')?.split(' ') ?? [];
+    expect(describedBy).toEqual(expect.arrayContaining(['amount-hint', error.id]));
+    expect(document.getElementById(error.id)).toBe(error);
   });
 });

@@ -64,24 +64,63 @@ const SENSITIVE_KEYS = new Set([
   'authorization',
   'auth',
   'credential',
-  'privateKey',
+  'privatekey',
   'private_key',
-  'signedXdr',
+  'signedxdr',
   'signed_xdr',
+  'signature',
+  'sessionkey',
+  'session_key',
+  'publickey',
+  'xdr',
+  'signedtransactionxdr',
 ]);
 const TRUNCATION_MARKER = '\u2026';
+const MAX_REDACTION_DEPTH = 5;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isRedactedSessionKey(value: unknown): boolean {
+  return typeof value === 'string' && /^.{8}\u2026$/.test(value);
+}
+
+function redactValue(value: unknown, depth: number): unknown {
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (depth >= MAX_REDACTION_DEPTH) {
+    return '[TRUNCATED]';
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactValue(item, depth + 1));
+  }
+  if (isPlainObject(value)) {
+    return redactFields(value as LogFields, depth + 1);
+  }
+  return value;
+}
 
 /**
- * Redacts known sensitive keys from a log fields object.
- * Does NOT recurse into nested objects to keep it fast.
+ * Redacts known sensitive keys from a log fields object, including nested
+ * objects and arrays up to `MAX_REDACTION_DEPTH` levels.
  */
-function redactFields(fields: LogFields): LogFields {
+function redactFields(fields: LogFields, depth = 0): LogFields {
   const out: LogFields = {};
   for (const [k, v] of Object.entries(fields)) {
-    if (SENSITIVE_KEYS.has(k.toLowerCase())) {
+    const lower = k.toLowerCase();
+    if (lower === 'sessionkey') {
+      out[k] =
+        v === undefined || v === null || isRedactedSessionKey(v) ? v : '[REDACTED]';
+    } else if (SENSITIVE_KEYS.has(lower)) {
       out[k] = '[REDACTED]';
     } else {
-      out[k] = v;
+      out[k] = redactValue(v, depth);
     }
   }
   return out;
