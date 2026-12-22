@@ -100,6 +100,13 @@ pub fn record_normalise_failure() {
     counter!("indexer_ingest_normalise_failures_total").increment(1);
 }
 
+/// Compute `(staleness_seconds, is_stale)` for a cursor given `last_updated_at` and `now`.
+pub fn compute_cursor_staleness(last_updated_at: DateTime<Utc>, now: DateTime<Utc>) -> (i64, bool) {
+    let staleness_seconds = (now - last_updated_at).num_seconds();
+    let is_stale = staleness_seconds > CURSOR_STALE_THRESHOLD_SECONDS;
+    (staleness_seconds, is_stale)
+}
+
 /// Fetch cursor staleness metrics for all ingestion streams.
 ///
 /// Returns metrics for each stream, including staleness indicators
@@ -121,8 +128,7 @@ pub async fn get_cursor_metrics(db: &PgPool) -> Result<Vec<CursorMetrics>> {
         let last_ledger_seq: i64 = row.try_get("last_ledger_seq")?;
         let last_updated_at: DateTime<Utc> = row.try_get("updated_at")?;
 
-        let staleness_seconds = (now - last_updated_at).num_seconds();
-        let is_stale = staleness_seconds > CURSOR_STALE_THRESHOLD_SECONDS;
+        let (staleness_seconds, is_stale) = compute_cursor_staleness(last_updated_at, now);
 
         metrics.push(CursorMetrics {
             stream,
@@ -160,8 +166,7 @@ pub async fn get_cursor_metrics_for_stream(
     let last_ledger_seq: i64 = row.try_get("last_ledger_seq")?;
     let last_updated_at: DateTime<Utc> = row.try_get("updated_at")?;
 
-    let staleness_seconds = (now - last_updated_at).num_seconds();
-    let is_stale = staleness_seconds > CURSOR_STALE_THRESHOLD_SECONDS;
+    let (staleness_seconds, is_stale) = compute_cursor_staleness(last_updated_at, now);
 
     Ok(Some(CursorMetrics {
         stream,

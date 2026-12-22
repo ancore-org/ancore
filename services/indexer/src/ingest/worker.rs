@@ -153,11 +153,13 @@ where
     /// Returns [`BatchStats`] describing what happened.
     pub async fn run_once(&mut self) -> anyhow::Result<BatchStats> {
         let batch_started = std::time::Instant::now();
-        let last_seq = self
+        let existing_checkpoint = self
             .checkpoint
             .load(&self.config.stream)
             .await
-            .context("load checkpoint")?
+            .context("load checkpoint")?;
+        let last_seq = existing_checkpoint
+            .as_ref()
             .map(|c| c.last_ledger_seq)
             .unwrap_or(0);
 
@@ -174,6 +176,12 @@ where
         };
 
         if raw_events.is_empty() {
+            if existing_checkpoint.is_some() {
+                self.checkpoint
+                    .touch(&self.config.stream)
+                    .await
+                    .context("touch checkpoint")?;
+            }
             let lag_ledgers = compute_ingest_lag(chain_head, last_seq);
             metrics::record_ingest_lag(lag_ledgers);
             debug!(
@@ -269,6 +277,11 @@ where
                 max_ledger,
                 "batch committed"
             );
+        } else if existing_checkpoint.is_some() {
+            self.checkpoint
+                .touch(&self.config.stream)
+                .await
+                .context("touch checkpoint")?;
         }
 
         let secs = batch_started.elapsed().as_secs_f64().max(1e-6);
@@ -290,6 +303,11 @@ where
     /// Borrow the dead-letter store (for inspection / testing).
     pub fn dead_letter_store(&self) -> &Dl {
         &self.dead_letters
+    }
+
+    /// Borrow the checkpoint store (for inspection / testing).
+    pub fn checkpoint_store(&self) -> &Cp {
+        &self.checkpoint
     }
 }
 
@@ -509,5 +527,53 @@ mod tests {
 
         let stats = worker.run_once().await.unwrap();
         assert_eq!(stats.fetched, 0);
+    }
+
+    #[tokio::test]
+    async fn empty_poll_refreshes_checkpoint_timestamp_and_prevents_staleness() {
+        use crate::api::metrics::health_status;
+        use crate::metrics::{
+            compute_cursor_staleness, CursorMetrics, CURSOR_STALE_THRESHOLD_SECONDS,
+        };
+        use chrono::Duration;
+
+        let source = VecSource::new(vec![]).with_latest_ledger(150);
+        let sink = MemorySink::default();
+        let mut worker = IngestWorker::new(WorkerConfig::default(), source, sink)
+            .with_initial_checkpoint(Checkpoint {
+                stream: "main".into(),
+                last_ledger_seq: 150,
+            });
+
+        // Simulate > 300s of quiet chain activity since the last event.
+        let old_ts = Utc::now() - Duration::seconds(CURSOR_STALE_THRESHOLD_SECONDS + 60);
+        worker.checkpoint_store().set_updated_at("main", old_ts);
+
+        let (before_staleness, before_is_stale) = compute_cursor_staleness(
+            worker.checkpoint_store().last_updated_at("main").unwrap(),
+            Utc::now(),
+        );
+        assert!(before_is_stale);
+        assert!(before_staleness > CURSOR_STALE_THRESHOLD_SECONDS);
+
+        // An empty poll succeeds and counts as progress, refreshing updated_at.
+        let stats = worker.run_once().await.unwrap();
+        assert_eq!(stats.fetched, 0);
+
+        let refreshed_at = worker.checkpoint_store().last_updated_at("main").unwrap();
+        assert!(refreshed_at > old_ts);
+
+        let now = Utc::now();
+        let (staleness_seconds, is_stale) = compute_cursor_staleness(refreshed_at, now);
+        assert!(!is_stale);
+
+        let cursors = vec![CursorMetrics {
+            stream: "main".into(),
+            last_ledger_seq: 150,
+            last_updated_at: refreshed_at,
+            staleness_seconds,
+            is_stale,
+        }];
+        assert_eq!(health_status(&cursors), "ok");
     }
 }
