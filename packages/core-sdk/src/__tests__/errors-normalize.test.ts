@@ -176,9 +176,12 @@ describe('normalizeError — additional branches', () => {
 
   it('handles Error with resultXdr (submission shape)', () => {
     const err = Object.assign(new Error('submission failed'), { resultXdr: 'AAAA==' });
-    const n = normalizeError(err);
-    expect(n.code).toBe('SUBMISSION_FAILED');
-    expect(n.category).toBe('CONTRACT');
+    expect(normalizeError(err)).toStrictEqual({
+      code: 'SUBMISSION_FAILED',
+      message: 'submission failed',
+      category: 'CONTRACT',
+      metadata: { resultCode: undefined, resultXdr: 'AAAA==' },
+    });
   });
 
   it('classifies network-pattern error message', () => {
@@ -195,14 +198,19 @@ describe('normalizeError — additional branches', () => {
 
   it('returns UNKNOWN for plain Error with no matching pattern', () => {
     const err = new Error('something completely different');
-    const n = normalizeError(err);
-    expect(n.code).toBe('UNKNOWN');
-    expect(n.category).toBe('UNKNOWN');
+    expect(normalizeError(err)).toStrictEqual({
+      code: 'UNKNOWN',
+      message: 'something completely different',
+      category: 'UNKNOWN',
+    });
   });
 
   it('handles network-pattern string input', () => {
-    const n = normalizeError('net::ERR_CONNECTION_REFUSED');
-    expect(n.category).toBe('NETWORK');
+    expect(normalizeError('net::ERR_CONNECTION_REFUSED')).toStrictEqual({
+      code: 'NETWORK_ERROR',
+      message: 'net::ERR_CONNECTION_REFUSED',
+      category: 'NETWORK',
+    });
   });
 
   it('handles validation-pattern string input', () => {
@@ -222,14 +230,43 @@ describe('normalizeError — additional branches', () => {
   });
 
   it('handles non-Error object with code and message', () => {
-    const n = normalizeError({ code: 'SIMULATION_FAILED', message: 'sim failed' });
-    expect(n.code).toBe('SIMULATION_FAILED');
-    expect(n.category).toBe('CONTRACT');
+    const error = {
+      code: 'SIMULATION_FAILED',
+      message: 'sim failed',
+      diagnostic: 'budget exceeded',
+    };
+    const normalized = normalizeError(error);
+
+    expect(normalized).toStrictEqual({
+      code: 'SIMULATION_FAILED',
+      message: 'sim failed',
+      category: 'CONTRACT',
+      metadata: error,
+    });
+    expect(normalized.metadata).toBe(error);
   });
 
   it('handles non-Error object with empty code', () => {
     const n = normalizeError({ code: '', message: 'no code' });
     expect(n.code).toBe('UNKNOWN');
+  });
+
+  it('falls back to UNKNOWN for a non-string code and coerces the message', () => {
+    const error = { code: 404, message: 42 };
+    expect(normalizeError(error)).toStrictEqual({
+      code: 'UNKNOWN',
+      message: '42',
+      category: 'UNKNOWN',
+      metadata: error,
+    });
+  });
+
+  it('stringifies a numeric throw', () => {
+    expect(normalizeError(42)).toStrictEqual({
+      code: 'UNKNOWN',
+      message: '42',
+      category: 'UNKNOWN',
+    });
   });
 
   it('handles non-serialisable object fallback', () => {

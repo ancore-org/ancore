@@ -390,6 +390,42 @@ describe('signRelayPayload', () => {
 
     await expect(signRelayPayload(unsignedPayload, 'AQID')).rejects.toThrow(PasskeySigningError);
   });
+
+  it('throws PasskeySigningError when a 33-byte r has no leading zero', async () => {
+    const oversizedR = new Uint8Array(33).fill(0x11);
+    mockGet.mockResolvedValue(makeAssertionCredential({ sig: buildDerSig(oversizedR, mockS) }));
+
+    await expect(signRelayPayload(unsignedPayload, 'AQID')).rejects.toThrow(PasskeySigningError);
+  });
+
+  it('throws PasskeySigningError when a 33-byte s has no leading zero', async () => {
+    const oversizedS = new Uint8Array(33).fill(0x22);
+    mockGet.mockResolvedValue(makeAssertionCredential({ sig: buildDerSig(mockR, oversizedS) }));
+
+    await expect(signRelayPayload(unsignedPayload, 'AQID')).rejects.toThrow(PasskeySigningError);
+  });
+
+  it('throws PasskeySigningError when the sequence length exceeds the signature bytes', async () => {
+    const truncated = new Uint8Array(buildDerSig(mockR, mockS));
+    truncated[1] = truncated.length - 1;
+    mockGet.mockResolvedValue(makeAssertionCredential({ sig: truncated.buffer }));
+
+    await expect(signRelayPayload(unsignedPayload, 'AQID')).rejects.toThrow(PasskeySigningError);
+  });
+
+  it.each([
+    { name: 'truncated sequence header', bytes: [0x30] },
+    { name: 'truncated sequence payload', bytes: [0x30, 0x44, 0x02, 0x01, 0x01] },
+    { name: 'truncated r length', bytes: [0x30, 0x04, 0x02, 0x05, 0x01, 0x02] },
+    { name: 'truncated s header', bytes: [0x30, 0x03, 0x02, 0x01, 0x01] },
+    { name: 'truncated s length', bytes: [0x30, 0x05, 0x02, 0x01, 0x01, 0x02, 0x05] },
+    { name: 'zero-length r', bytes: [0x30, 0x05, 0x02, 0x00, 0x02, 0x01, 0x01] },
+    { name: 'zero-length s', bytes: [0x30, 0x05, 0x02, 0x01, 0x01, 0x02, 0x00] },
+  ])('throws PasskeySigningError on $name', async ({ bytes }) => {
+    mockGet.mockResolvedValue(makeAssertionCredential({ sig: new Uint8Array(bytes).buffer }));
+
+    await expect(signRelayPayload(unsignedPayload, 'AQID')).rejects.toThrow(PasskeySigningError);
+  });
 });
 
 // ---------------------------------------------------------------------------

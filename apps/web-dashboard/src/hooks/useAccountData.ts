@@ -1,10 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
-import type { AccountData, Transaction } from '../types/dashboard';
+import type { AccountData } from '../types/dashboard';
 import { fetchAccountData } from '../lib/horizon';
 
 export interface UseAccountDataReturn {
   account: AccountData | null;
-  transactions: Transaction[];
   loading: boolean;
   error: Error | null;
   refetch: () => void;
@@ -12,7 +11,6 @@ export interface UseAccountDataReturn {
 
 export function useAccountData(address: string): UseAccountDataReturn {
   const [account, setAccount] = useState<AccountData | null>(null);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
 
@@ -32,7 +30,6 @@ export function useAccountData(address: string): UseAccountDataReturn {
         status: 'active',
         lastActivity,
       });
-      setTransactions([]);
     } catch (err) {
       if (
         err instanceof Error &&
@@ -44,7 +41,6 @@ export function useAccountData(address: string): UseAccountDataReturn {
           status: 'unfunded',
           lastActivity: new Date(),
         });
-        setTransactions([]);
         setError(null);
       } else {
         setError(err instanceof Error ? err : new Error('Failed to fetch account data'));
@@ -59,5 +55,5 @@ export function useAccountData(address: string): UseAccountDataReturn {
     fetchData();
   }, [fetchData]);
 
-  return { account, transactions, loading, error, refetch: fetchData };
+  return { account, loading, error, refetch: fetchData };
 }

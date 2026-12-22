@@ -9,6 +9,8 @@
 export interface CachedResponse {
   statusCode: number;
   body: unknown;
+  /** SHA-256 hash of the original request body, when available. */
+  requestHash?: string;
 }
 
 export interface IdempotencyStoreContract {
@@ -67,6 +69,4 @@ export class IdempotencyStore implements IdempotencyStoreContract {
 }
 
 export type AnyIdempotencyStore =
-  | IdempotencyStore
-  | import('./pgIdempotencyStore').PgIdempotencyStore
-  | IdempotencyStoreContract;
+  IdempotencyStore | import('./pgIdempotencyStore').PgIdempotencyStore | IdempotencyStoreContract;

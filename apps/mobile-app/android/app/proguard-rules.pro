@@ -8,3 +8,8 @@
 }
 -dontwarn com.facebook.react.**
 -keep,includedescriptorclasses class com.facebook.react.bridge.** { *; }
+
+# Native methods are discovered through the React Native bridge and must remain
+# available after R8 shrinking/obfuscation.
+-keep class com.oblador.keychain.** { *; }
+-keep class com.rnbiometrics.** { *; }

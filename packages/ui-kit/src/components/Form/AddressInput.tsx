@@ -41,10 +41,22 @@ export interface AddressInputBaseProps extends Omit<
 
 const AddressInputBase = React.forwardRef<HTMLInputElement, AddressInputBaseProps>(
   (
-    { label = 'Address', error, className, id, recentRecipients, onSelectRecent, ...props },
+    {
+      label = 'Address',
+      error,
+      className,
+      id,
+      recentRecipients,
+      onSelectRecent,
+      'aria-describedby': ariaDescribedBy,
+      'aria-invalid': ariaInvalid,
+      ...props
+    },
     ref
   ) => {
     const inputId = id ?? label.toLowerCase().replace(/\s+/g, '-');
+    const describedBy =
+      [ariaDescribedBy, error ? `${inputId}-error` : null].filter(Boolean).join(' ') || undefined;
 
     return (
       <div className={cn('space-y-2', className)}>
@@ -62,8 +74,8 @@ const AddressInputBase = React.forwardRef<HTMLInputElement, AddressInputBaseProp
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
-          aria-invalid={!!error}
-          aria-describedby={error ? `${inputId}-error` : undefined}
+          aria-invalid={ariaInvalid ?? !!error}
+          aria-describedby={describedBy}
           className={cn(
             'font-mono text-sm',
             error && 'border-destructive focus-visible:ring-destructive'
@@ -147,7 +159,14 @@ const AddressInput = React.forwardRef<HTMLInputElement, AddressInputProps>(
             <AddressInputBase
               {...props}
               {...field}
-              ref={ref}
+              ref={(element) => {
+                field.ref(element);
+                if (typeof ref === 'function') {
+                  ref(element);
+                } else if (ref) {
+                  (ref as React.MutableRefObject<HTMLInputElement | null>).current = element;
+                }
+              }}
               recentRecipients={recentRecipients}
               onSelectRecent={(address) => {
                 field.onChange(address);

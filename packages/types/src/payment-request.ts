@@ -9,7 +9,7 @@ import { z } from 'zod';
 /** Stellar public key: G + 55 uppercase alphanumeric chars */
 const stellarAddressSchema = z
   .string()
-  .regex(/^G[A-Z0-9]{55}$/, 'Must be a valid Stellar public key (G...)');
+  .regex(/^G[A-Z2-7]{55}$/, 'Must be a valid Stellar public key (G...)');
 
 /** Positive decimal amount held as a string to avoid float precision loss. */
 const amountSchema = z

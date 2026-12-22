@@ -1,6 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { Send, Loader2, CheckCircle2, ExternalLink, Wallet, Shield } from 'lucide-react';
-import { useSendTransaction, validateRecipientInput } from '../hooks/useSendTransaction';
+import {
+  getExplorerTxUrl,
+  useSendTransaction,
+  validateRecipientInput,
+  type SendNetwork,
+} from '../hooks/useSendTransaction';
 import { useSendFeeEstimate } from '../hooks/useSendFeeEstimate';
 import { useWalletConnection } from '../hooks/useWalletConnection';
 import type { SendStrategy } from '../services/send-service';
@@ -9,6 +14,7 @@ import type { Transaction } from '../types/dashboard';
 import { env } from '../lib/env';
 
 const DEMO_MODE = env.VITE_DEMO_MODE === 'true';
+const SEND_NETWORK: SendNetwork = 'testnet';
 
 function StatusBadge({ status }: { status: Transaction['status'] }) {
   const styles: Record<string, string> = {
@@ -64,7 +70,7 @@ export const SendPage: React.FC = () => {
   const send = useSendTransaction({
     sendStrategy,
     demoMode: DEMO_MODE,
-    network: 'testnet',
+    network: SEND_NETWORK,
   });
 
   const feeEstimate = useSendFeeEstimate(recipient, amount, {
@@ -97,6 +103,7 @@ export const SendPage: React.FC = () => {
   };
 
   const optimistic = send.optimisticTransaction;
+  const explorerUrl = optimistic?.hash ? getExplorerTxUrl(optimistic.hash, SEND_NETWORK) : null;
 
   return (
     <section className="mx-auto max-w-xl space-y-6">
@@ -221,16 +228,21 @@ export const SendPage: React.FC = () => {
           <p className="break-all font-mono text-xs">To: {optimistic.counterparty}</p>
           <p>Amount: {optimistic.amount} XLM</p>
 
-          {optimistic.hash && (
-            <a
-              href={`https://stellar.expert/explorer/testnet/tx/${optimistic.hash}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 text-xs text-info underline"
-            >
-              {optimistic.hash.slice(0, 16)}… <ExternalLink className="w-3 h-3" />
-            </a>
-          )}
+          {optimistic.hash &&
+            (explorerUrl ? (
+              <a
+                href={explorerUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-xs text-info underline"
+              >
+                {optimistic.hash.slice(0, 16)}… <ExternalLink className="w-3 h-3" />
+              </a>
+            ) : (
+              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                {optimistic.hash.slice(0, 16)}…
+              </span>
+            ))}
 
           {optimistic.status === 'pending' && (
             <div className="flex items-center gap-2 text-xs text-info">

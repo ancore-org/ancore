@@ -388,6 +388,128 @@ async fn test_pagination_backward_with_cursor_before() {
     );
 }
 
+#[tokio::test]
+#[ignore]
+async fn test_pagination_backward_three_page_walk() {
+    /// Verify cursor_before returns the immediately previous page, so walking
+    /// backward from page 3 visits page 2 then page 1 without skipping.
+    let (app, pool) = setup_test_app().await;
+
+    let account_id = "GABC1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890";
+    let base_time = chrono::Utc
+        .with_ymd_and_hms(2024, 1, 15, 10, 30, 0)
+        .unwrap();
+
+    // Insert 35 records so three full pages of 10 exist.
+    for i in 0..35 {
+        insert_test_activity(
+            &pool,
+            account_id,
+            "payment",
+            1000 + i,
+            base_time + chrono::Duration::seconds(i),
+        )
+        .await;
+    }
+
+    let get_page = |uri: String| {
+        let app = app.clone();
+        async move {
+            let response = app
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = response_body_bytes(response).await;
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()
+        }
+    };
+
+    let page1 = get_page(format!("/api/v1/accounts/{}/activity?limit=10", account_id)).await;
+    let page1_ids: Vec<String> = page1["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(page1_ids.len(), 10);
+
+    let page2 = get_page(format!(
+        "/api/v1/accounts/{}/activity?limit=10&cursor_after={}",
+        account_id,
+        page1["pagination"]["next_cursor"].as_str().unwrap()
+    ))
+    .await;
+    let page2_ids: Vec<String> = page2["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(page2_ids.len(), 10);
+
+    let page3 = get_page(format!(
+        "/api/v1/accounts/{}/activity?limit=10&cursor_after={}",
+        account_id,
+        page2["pagination"]["next_cursor"].as_str().unwrap()
+    ))
+    .await;
+    assert_eq!(page3["data"].as_array().unwrap().len(), 10);
+    let page3_prev = page3["pagination"]["prev_cursor"]
+        .as_str()
+        .expect("page 3 should expose prev_cursor");
+
+    // Going back from page 3 must return page 2, not jump to page 1.
+    let back_to_page2 = get_page(format!(
+        "/api/v1/accounts/{}/activity?limit=10&cursor_before={}",
+        account_id, page3_prev
+    ))
+    .await;
+    let back_page2_ids: Vec<String> = back_to_page2["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(back_page2_ids, page2_ids);
+    assert!(back_to_page2["pagination"]["has_previous_page"]
+        .as_bool()
+        .unwrap());
+
+    let page2_prev = back_to_page2["pagination"]["prev_cursor"]
+        .as_str()
+        .expect("page 2 should expose prev_cursor");
+    let back_to_page1 = get_page(format!(
+        "/api/v1/accounts/{}/activity?limit=10&cursor_before={}",
+        account_id, page2_prev
+    ))
+    .await;
+    let back_page1_ids: Vec<String> = back_to_page1["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(back_page1_ids, page1_ids);
+    assert!(!back_to_page1["pagination"]["has_previous_page"]
+        .as_bool()
+        .unwrap());
+
+    // The backward walk must visit every page once (no duplicates).
+    let mut visited = Vec::new();
+    visited.extend(
+        page3["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap().to_string()),
+    );
+    visited.extend(back_page2_ids);
+    visited.extend(back_page1_ids);
+    let unique: std::collections::HashSet<_> = visited.iter().collect();
+    assert_eq!(unique.len(), visited.len());
+}
+
 // ── Filter Combination Tests ──────────────────────────────────────────
 
 #[tokio::test]

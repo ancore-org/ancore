@@ -233,8 +233,8 @@ describe('UnlockScreen', () => {
       expect(screen.getByRole('button', { name: 'Use Password to Unlock' })).toBeInTheDocument();
     });
 
-    it('can still unlock with the password while locked', async () => {
-      const { onUnlocked } = await lockOut();
+    it('does not unlock with the password while locked', async () => {
+      const { onUnlocked, passwordService } = await lockOut();
       await screen.findByRole('alert');
 
       fireEvent.click(screen.getByRole('button', { name: 'Use Password to Unlock' }));
@@ -242,7 +242,9 @@ describe('UnlockScreen', () => {
       fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret' } });
       fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
 
-      await waitFor(() => expect(onUnlocked).toHaveBeenCalledTimes(1));
+      expect(await screen.findByRole('alert')).toHaveTextContent(/Temporarily locked/);
+      expect(onUnlocked).not.toHaveBeenCalled();
+      expect(passwordService.authenticate).not.toHaveBeenCalled();
     });
   });
 

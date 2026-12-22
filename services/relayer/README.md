@@ -83,12 +83,12 @@ which owns the standard `OTEL_*` variables and must run before any other module 
 
 **Server, auth, and database**
 
-| Variable              | Default | Prod         | Description                                                                                                                                       |
-| --------------------- | ------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PORT`                | `3000`  | as needed    | HTTP listen port. Must be an integer in `1…65535`                                                                                                 |
-| `RELAYER_AUTH_SECRET` | _unset_ | **required** | Bearer token secret for protected `/relay` routes. **When unset the service falls back to a stub auth service that accepts any non-empty token.** |
-| `ALLOWED_ORIGINS`     | `*`     | **set it**   | Comma-separated CORS allowlist, e.g. `http://localhost:5173,https://app.example.com`                                                              |
-| `DATABASE_URL`        | _unset_ | **required** | PostgreSQL connection string for persistent storage (`PgJobQueue`, `PgIdempotencyStore`, `PgNonceStore`, `PgScheduledTransferStore`).             |
+| Variable              | Default | Prod         | Description                                                                                                                                                      |
+| --------------------- | ------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                | `3000`  | as needed    | HTTP listen port. Must be an integer in `1…65535`                                                                                                                |
+| `RELAYER_AUTH_SECRET` | _unset_ | **required** | Bearer token secret for protected `/relay` routes and `/metrics`. **When unset the service falls back to a stub auth service that accepts any non-empty token.** |
+| `ALLOWED_ORIGINS`     | `*`     | **set it**   | Comma-separated CORS allowlist, e.g. `http://localhost:5173,https://app.example.com`                                                                             |
+| `DATABASE_URL`        | _unset_ | **required** | PostgreSQL connection string for persistent storage (`PgJobQueue`, `PgIdempotencyStore`, `PgNonceStore`, `PgScheduledTransferStore`).                            |
 
 **Stellar network**
 
@@ -233,9 +233,7 @@ import type {
 const request: RelayExecuteRequest = {
   sessionKey: 'a'.repeat(64),
   operation: 'relay_execute',
-  parameters: {
-    /* ... */
-  },
+  parameters: {/* ... */},
   signature: 'b'.repeat(128),
   nonce: 1,
 };
@@ -436,10 +434,11 @@ Protects against single-client denial-of-service, brute-force, and credential-st
 - **Default Limit:** 100 requests per minute per IP address (`DEFAULT_IP_RATE_LIMIT_RPM = 100`).
 - **Window:** 60 seconds sliding window (`DEFAULT_IP_RATE_LIMIT_WINDOW_MS = 60_000`).
 - **IP Extraction:** Automatically extracts client IP from `X-Forwarded-For` (first IP in multi-proxy chains), `X-Real-IP`, or Express `req.ip` with `trust proxy` enabled.
-- **Bypasses:** Internal monitoring endpoints (`/health`, `/metrics`) are exempt by default.
+- **Bypasses:** `/health` is exempt. `/metrics` requires the same Bearer token as the `/relay`
+  routes and is counted by the IP limiter.
 - **Configuration:** the limit and window are not read from environment variables. They come from the
   `rpm` / `windowMs` options of `createIpRateLimiterMiddleware` (defaults above); `src/server.ts`
-  uses the defaults and only sets `skip` for `/health` and `/metrics`. The per-account and per-route
+  uses the defaults and only sets `skip` for `/health`. The per-account and per-route
   limiters below are the ones tuned through env vars.
 - **Headers:** the limiter emits the IETF draft `RateLimit-Limit`, `RateLimit-Remaining` and
   `RateLimit-Reset` headers on every response. The legacy `X-RateLimit-*` headers are deliberately

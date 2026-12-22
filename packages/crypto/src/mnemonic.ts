@@ -7,6 +7,25 @@ import * as bip39 from 'bip39';
  */
 export const SUPPORTED_MNEMONIC_LANGUAGE = 'english' as const;
 
+/**
+ * BIP39 word counts accepted anywhere a mnemonic is validated, imported or
+ * derived from. 12 words (128-bit entropy) is what {@link generateMnemonic}
+ * produces; 24 words (256-bit entropy) is accepted for import so phrases from
+ * other wallets restore. 15-, 18- and 21-word phrases are valid BIP39 but are
+ * deliberately not supported.
+ *
+ * Every validator ({@link validateMnemonic}, {@link validateMnemonicStrength},
+ * `isValidMnemonicChecksum`, `deriveKeypairFromMnemonic`) and core-sdk's
+ * `importWallet` must go through {@link isSupportedMnemonicWordCount}, so the
+ * same phrase gets the same answer everywhere (#1806).
+ */
+export const SUPPORTED_MNEMONIC_WORD_COUNTS: readonly number[] = [12, 24];
+
+/** True when `wordCount` is one of {@link SUPPORTED_MNEMONIC_WORD_COUNTS}. */
+export function isSupportedMnemonicWordCount(wordCount: number): boolean {
+  return SUPPORTED_MNEMONIC_WORD_COUNTS.includes(wordCount);
+}
+
 export function getEnglishWordlist(): string[] {
   const allWordlists = (bip39 as unknown as { wordlists: Record<string, string[]> }).wordlists;
   return allWordlists['english'] || [];
@@ -94,15 +113,16 @@ export class MnemonicValidationError extends Error {
 
 /**
  * Validates a given mnemonic phrase.
- * Ensures the phrase is a valid BIP39 12-word mnemonic using the English
- * wordlist only.
+ * Ensures the phrase is a valid 12- or 24-word BIP39 mnemonic (see
+ * {@link SUPPORTED_MNEMONIC_WORD_COUNTS}) using the English wordlist only.
+ * Leading, trailing and repeated whitespace is ignored.
  *
  * Non-English BIP39 wordlists are not supported. If the mnemonic contains
  * words outside the English wordlist the function returns false (it does NOT
  * throw; use {@link assertEnglishMnemonic} when you need a descriptive error).
  *
  * @param mnemonic - The mnemonic phrase to validate
- * @returns true if the mnemonic is a valid 12-word English BIP39 mnemonic,
+ * @returns true if the mnemonic is a valid 12- or 24-word English BIP39 mnemonic,
  *   false otherwise
  */
 export function validateMnemonic(mnemonic: string): boolean {
@@ -110,9 +130,8 @@ export function validateMnemonic(mnemonic: string): boolean {
     return false;
   }
 
-  // Ensure it's exactly 12 words
   const words = mnemonic.trim().split(/\s+/);
-  if (words.length !== 12) {
+  if (!isSupportedMnemonicWordCount(words.length)) {
     return false;
   }
 
@@ -221,8 +240,7 @@ export function validateMnemonicStrength(mnemonic: string): void {
 
   const words = trimmed.split(/\s+/);
 
-  // Validate word count (support both 12 and 24 word mnemonics)
-  if (words.length !== 12 && words.length !== 24) {
+  if (!isSupportedMnemonicWordCount(words.length)) {
     throw new MnemonicValidationError(
       'INVALID_LENGTH',
       `Mnemonic must be 12 or 24 words, got ${words.length}`,

@@ -20,11 +20,7 @@ import { xdr, scValToNative, Address } from '@stellar/stellar-sdk';
 // ---------------------------------------------------------------------------
 
 export type InvoiceEventName =
-  | 'invoice_created'
-  | 'invoice_opened'
-  | 'invoice_paid'
-  | 'invoice_cancelled'
-  | 'invoice_expired';
+  'invoice_created' | 'invoice_opened' | 'invoice_paid' | 'invoice_cancelled' | 'invoice_expired';
 
 export interface InvoiceCreatedEvent {
   name: 'invoice_created';
@@ -98,9 +94,38 @@ export interface RawSorobanEvent {
 }
 
 const TOPIC_NAMESPACE = 'inv';
+let skippedInvoiceEventCount = 0;
 
-export function isInvoiceEvent(event: RawSorobanEvent): boolean {
-  if (event.topics.length < 2) return false;
+export function getSkippedInvoiceEventCount(): number {
+  return skippedInvoiceEventCount;
+}
+
+export function resetSkippedInvoiceEventCount(): void {
+  skippedInvoiceEventCount = 0;
+}
+
+function resolveInvoiceContractId(invoiceContractId?: string): string | undefined {
+  const configured = invoiceContractId ?? process.env.INVOICE_CONTRACT_ID;
+  const trimmed = configured?.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function isBytes(value: unknown): value is Buffer | Uint8Array {
+  return Buffer.isBuffer(value) || value instanceof Uint8Array;
+}
+
+function isBigInt(value: unknown): value is bigint {
+  return typeof value === 'bigint';
+}
+
+function isAddressLike(value: unknown): value is string | Address {
+  return typeof value === 'string' || value instanceof Address;
+}
+
+export function isInvoiceEvent(event: RawSorobanEvent, invoiceContractId?: string): boolean {
+  if (!event || !Array.isArray(event.topics) || event.topics.length < 2) return false;
+  const expectedContractId = resolveInvoiceContractId(invoiceContractId);
+  if (expectedContractId && event.contractId !== expectedContractId) return false;
   try {
     const ns = scValToNative(event.topics[0] as xdr.ScVal);
     return ns === TOPIC_NAMESPACE;
@@ -109,9 +134,7 @@ export function isInvoiceEvent(event: RawSorobanEvent): boolean {
   }
 }
 
-export function decodeInvoiceEvent(event: RawSorobanEvent): DecodedInvoiceEvent | null {
-  if (!isInvoiceEvent(event)) return null;
-
+function decodeInvoiceEventUnchecked(event: RawSorobanEvent): DecodedInvoiceEvent | null {
   let eventName: string;
   try {
     eventName = scValToNative(event.topics[1] as xdr.ScVal) as string;
@@ -119,21 +142,24 @@ export function decodeInvoiceEvent(event: RawSorobanEvent): DecodedInvoiceEvent 
     return null;
   }
 
-  const body = scValToNative(event.body);
+  const body: unknown = scValToNative(event.body);
   if (!Array.isArray(body)) return null;
-
   const meta = { ledger: event.ledger, txHash: event.txHash, contractId: event.contractId };
 
   switch (eventName) {
     case 'created': {
-      const [id, creator, recipient, amount, asset, dueDate] = body as [
-        Buffer,
-        string,
-        string,
-        bigint,
-        string,
-        bigint,
-      ];
+      if (body.length !== 6) return null;
+      const [id, creator, recipient, amount, asset, dueDate] = body;
+      if (
+        !isBytes(id) ||
+        !isAddressLike(creator) ||
+        !isAddressLike(recipient) ||
+        !isBigInt(amount) ||
+        !isAddressLike(asset) ||
+        !isBigInt(dueDate)
+      ) {
+        return null;
+      }
       return {
         name: 'invoice_created',
         id: bufferToHex(id),
@@ -146,7 +172,9 @@ export function decodeInvoiceEvent(event: RawSorobanEvent): DecodedInvoiceEvent 
       };
     }
     case 'opened': {
-      const [id, creator] = body as [Buffer, string];
+      if (body.length !== 2) return null;
+      const [id, creator] = body;
+      if (!isBytes(id) || !isAddressLike(creator)) return null;
       return {
         name: 'invoice_opened',
         id: bufferToHex(id),
@@ -155,19 +183,31 @@ export function decodeInvoiceEvent(event: RawSorobanEvent): DecodedInvoiceEvent 
       };
     }
     case 'paid': {
-      const [id, payer, amount, asset, tx] = body as [Buffer, string, bigint, string, Buffer];
+      if (body.length !== 5) return null;
+      const [id, payer, amount, asset, paymentTx] = body;
+      if (
+        !isBytes(id) ||
+        !isAddressLike(payer) ||
+        !isBigInt(amount) ||
+        !isAddressLike(asset) ||
+        !isBytes(paymentTx)
+      ) {
+        return null;
+      }
       return {
         name: 'invoice_paid',
         id: bufferToHex(id),
         payer: normalizeAddress(payer),
         amount,
         asset: normalizeAddress(asset),
-        paymentTx: bufferToHex(tx),
+        paymentTx: bufferToHex(paymentTx),
         ...meta,
       };
     }
     case 'cancelled': {
-      const [id, cancelledBy] = body as [Buffer, string];
+      if (body.length !== 2) return null;
+      const [id, cancelledBy] = body;
+      if (!isBytes(id) || !isAddressLike(cancelledBy)) return null;
       return {
         name: 'invoice_cancelled',
         id: bufferToHex(id),
@@ -176,7 +216,9 @@ export function decodeInvoiceEvent(event: RawSorobanEvent): DecodedInvoiceEvent 
       };
     }
     case 'expired': {
-      const [id, creator] = body as [Buffer, string];
+      if (body.length !== 2) return null;
+      const [id, creator] = body;
+      if (!isBytes(id) || !isAddressLike(creator)) return null;
       return {
         name: 'invoice_expired',
         id: bufferToHex(id),
@@ -189,15 +231,36 @@ export function decodeInvoiceEvent(event: RawSorobanEvent): DecodedInvoiceEvent 
   }
 }
 
+export function decodeInvoiceEvent(
+  event: RawSorobanEvent,
+  invoiceContractId?: string
+): DecodedInvoiceEvent | null {
+  if (!isInvoiceEvent(event, invoiceContractId)) return null;
+  try {
+    const decoded = decodeInvoiceEventUnchecked(event);
+    if (decoded === null) skippedInvoiceEventCount += 1;
+    return decoded;
+  } catch {
+    skippedInvoiceEventCount += 1;
+    return null;
+  }
+}
+
 /**
  * Filters a batch of raw events and returns decoded invoice events.
- * Safe to call on mixed event streams — non-invoice events are silently skipped.
+ * Malformed or foreign invoice events are skipped instead of aborting the batch.
  */
-export function decodeInvoiceEvents(events: RawSorobanEvent[]): DecodedInvoiceEvent[] {
-  return events
-    .filter(isInvoiceEvent)
-    .map(decodeInvoiceEvent)
-    .filter((e): e is DecodedInvoiceEvent => e !== null);
+export function decodeInvoiceEvents(
+  events: RawSorobanEvent[],
+  invoiceContractId?: string
+): DecodedInvoiceEvent[] {
+  const decoded: DecodedInvoiceEvent[] = [];
+  for (const event of events) {
+    if (!isInvoiceEvent(event, invoiceContractId)) continue;
+    const result = decodeInvoiceEvent(event, invoiceContractId);
+    if (result !== null) decoded.push(result);
+  }
+  return decoded;
 }
 
 // ---------------------------------------------------------------------------

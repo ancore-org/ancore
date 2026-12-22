@@ -81,10 +81,9 @@ const DRAFT_INTENT_TOOL: Anthropic.Tool = {
   },
 };
 
-function buildSystemPrompt(accountId: string): string {
+function buildSystemPrompt(): string {
   return [
     'You draft structured Stellar payment and invoice intents from natural-language requests.',
-    `The requesting account is "${accountId}".`,
     'You NEVER execute, submit, or sign any transaction — you only produce a draft that a human will review and explicitly confirm.',
     'Always call the draft_intent tool exactly once with your best-effort structured extraction.',
     'If the prompt is ambiguous, make a reasonable assumption (default asset XLM) rather than refusing.',
@@ -145,10 +144,12 @@ export class AnthropicProvider implements LlmProvider {
       {
         model: MODEL,
         max_tokens: MAX_TOKENS,
-        system: buildSystemPrompt(input.accountId),
+        system: buildSystemPrompt(),
         tools: [DRAFT_INTENT_TOOL],
         tool_choice: { type: 'tool', name: TOOL_NAME },
-        messages: [{ role: 'user', content: input.prompt }],
+        messages: [
+          { role: 'user', content: `Requesting account: ${input.accountId}\n\n${input.prompt}` },
+        ],
       },
       { timeout: REQUEST_TIMEOUT_MS }
     );
