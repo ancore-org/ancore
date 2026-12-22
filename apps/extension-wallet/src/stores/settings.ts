@@ -33,6 +33,7 @@ export interface SettingsState {
   transferStepUpThreshold: number;
   enableLockShortcut: boolean;
   telemetryOptIn: boolean;
+  txScanningEnabled: boolean;
 
   setNetwork: (network: NetworkMode) => Promise<void>;
   setTheme: (theme: ThemePreference) => void;
@@ -43,6 +44,7 @@ export interface SettingsState {
   setTransferStepUpThreshold: (amount: number) => void;
   setEnableLockShortcut: (value: boolean) => void;
   setTelemetryOptIn: (value: boolean) => void;
+  setTxScanningEnabled: (value: boolean) => void;
   /**
    * Override the Horizon URL for the currently selected network.
    * Validates the URL against the active network profile before applying.
@@ -84,6 +86,7 @@ export const DEFAULTS = {
   transferStepUpThreshold: 250,
   enableLockShortcut: true,
   telemetryOptIn: false,
+  txScanningEnabled: true,
 };
 
 const STORE_VERSION = 5;
@@ -194,6 +197,7 @@ export const useSettingsStore = create<SettingsState>()(
       setTransferStepUpThreshold: (transferStepUpThreshold) => set({ transferStepUpThreshold }),
       setEnableLockShortcut: (enableLockShortcut) => set({ enableLockShortcut }),
       setTelemetryOptIn: (telemetryOptIn) => set({ telemetryOptIn }),
+      setTxScanningEnabled: (txScanningEnabled) => set({ txScanningEnabled }),
       reset: () => set(DEFAULTS),
     }),
     {
