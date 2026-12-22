@@ -1,10 +1,11 @@
 import { randomUUID } from 'crypto';
-import type { RelayServiceContract } from '../types';
-import type { RelayExecuteRequest } from '../types';
+import type { RelayExecuteRequest, RelayExecuteResponse, RelayServiceContract } from '../types';
 import { nextRetryAfter } from '../queue/backoff';
 import { ScheduledTransferStore } from './ScheduledTransferStore';
 import {
   SCHEDULED_TRANSFER_LEASE_TTL_MS,
+  LEASE_RENEWAL_INTERVAL_MS,
+  LEASE_TTL_MS,
   type PgScheduledTransferStore,
 } from './PgScheduledTransferStore';
 import { computeNextRunAt, isDue } from './schedule-utils';
@@ -27,6 +28,20 @@ class ScheduledRelayTimeoutError extends Error {
   }
 }
 
+/**
+ * Maximum time to wait for a single relay execution before aborting.
+ * Strictly shorter than `LEASE_TTL_MS` so a stalled relay cannot outlive
+ * an unrenewed lease.
+ */
+export const RELAY_EXECUTION_TIMEOUT_MS = 25_000;
+
+export interface ScheduledTransferServiceOptions {
+  /** Must be strictly less than `LEASE_TTL_MS` (30_000 ms). */
+  relayTimeoutMs?: number;
+  /** Interval between lease renewals while `executeRelay` is pending. */
+  leaseRenewalIntervalMs?: number;
+}
+
 export type AnyScheduledTransferStore = ScheduledTransferStore | PgScheduledTransferStore;
 
 /**
@@ -39,11 +54,30 @@ export interface FailureNotifier {
 }
 
 export class ScheduledTransferService {
+  private readonly relayTimeoutMs: number;
+  private readonly leaseRenewalIntervalMs: number;
+
   constructor(
     private readonly store: AnyScheduledTransferStore,
     private readonly relayService: RelayServiceContract,
-    private readonly notifier?: FailureNotifier
-  ) {}
+    private readonly notifier?: FailureNotifier,
+    options: ScheduledTransferServiceOptions = {}
+  ) {
+    const relayTimeoutMs = options.relayTimeoutMs ?? RELAY_EXECUTION_TIMEOUT_MS;
+    if (relayTimeoutMs <= 0 || relayTimeoutMs >= LEASE_TTL_MS) {
+      throw new RangeError(
+        `relayTimeoutMs (${relayTimeoutMs}) must be greater than 0 and less than LEASE_TTL_MS (${LEASE_TTL_MS})`
+      );
+    }
+    const leaseRenewalIntervalMs = options.leaseRenewalIntervalMs ?? LEASE_RENEWAL_INTERVAL_MS;
+    if (leaseRenewalIntervalMs <= 0 || leaseRenewalIntervalMs >= LEASE_TTL_MS) {
+      throw new RangeError(
+        `leaseRenewalIntervalMs (${leaseRenewalIntervalMs}) must be greater than 0 and less than LEASE_TTL_MS (${LEASE_TTL_MS})`
+      );
+    }
+    this.relayTimeoutMs = relayTimeoutMs;
+    this.leaseRenewalIntervalMs = leaseRenewalIntervalMs;
+  }
 
   async create(input: CreateScheduledTransferInput, callerId: string): Promise<ScheduledTransfer> {
     return this.store.create(input, callerId);
@@ -155,6 +189,15 @@ export class ScheduledTransferService {
       parameters: transfer.relayPayload.parameters,
       signature: transfer.relayPayload.signature,
       nonce,
+      transferPolicy: transfer.transferPolicy
+        ? {
+            policy: transfer.transferPolicy.policy,
+            amount: Number(transfer.amount),
+            todayTotal: transfer.transferPolicy.todayTotal,
+            assetCode: transfer.asset,
+            stepUpConfirmed: transfer.transferPolicy.stepUpConfirmed,
+          }
+        : undefined,
     };
 
     const response = await this.executeRelayWithLeaseRenewal(
@@ -176,6 +219,17 @@ export class ScheduledTransferService {
     await this.store.appendExecution(log);
 
     if (!response.success) {
+      if (response.error?.code === 'POLICY_DENIED') {
+        await this.store.updateAfterExecution(transfer.id, {
+          status: 'paused',
+          nextRunAt: transfer.nextRunAt,
+          lastExecutionAt: executedAt,
+          consecutiveFailures: transfer.consecutiveFailures,
+          failureReason: response.error.message,
+        });
+        return;
+      }
+
       const consecutiveFailures = transfer.consecutiveFailures + 1;
 
       if (transfer.frequency === 'once') {
@@ -240,7 +294,8 @@ export class ScheduledTransferService {
     const nextRunAt = computeNextRunAt(
       now,
       transfer.frequency,
-      transfer.endAt ? new Date(transfer.endAt) : undefined
+      transfer.endAt ? new Date(transfer.endAt) : undefined,
+      new Date(transfer.startAt)
     );
 
     if (nextRunAt) {
@@ -321,6 +376,53 @@ export class ScheduledTransferService {
       if (!deferCleanup) {
         clearInterval(renewalTimer);
         if (renewalInFlight) await renewalInFlight;
+    relayRequest: RelayExecuteRequest,
+    options?: { signedNonce: number }
+  ): Promise<RelayExecuteResponse> {
+    let renewalTimer: ReturnType<typeof setInterval> | undefined;
+    if ('renewProcessing' in this.store && typeof this.store.renewProcessing === 'function') {
+      const storeWithRenewal = this.store;
+      renewalTimer = setInterval(() => {
+        void Promise.resolve(storeWithRenewal.renewProcessing(transferId))
+          .then((renewed) => {
+            if (!renewed) {
+              rootLogger.warn(
+                { scheduledTransferId: transferId, outcome: 'error' },
+                'scheduled transfer lease renewal returned false'
+              );
+            }
+          })
+          .catch((err: unknown) => {
+            rootLogger.error(
+              {
+                scheduledTransferId: transferId,
+                outcome: 'error',
+                error: err instanceof Error ? err.message : String(err),
+              },
+              'scheduled transfer lease renewal threw'
+            );
+          });
+      }, this.leaseRenewalIntervalMs);
+    }
+
+    let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+      timeoutTimer = setTimeout(() => {
+        reject(new Error(`Scheduled transfer relay timed out after ${this.relayTimeoutMs}ms`));
+      }, this.relayTimeoutMs);
+    });
+
+    try {
+      return await Promise.race([
+        this.relayService.executeRelay(relayRequest, options),
+        timeoutPromise,
+      ]);
+    } finally {
+      if (timeoutTimer !== undefined) {
+        clearTimeout(timeoutTimer);
+      }
+      if (renewalTimer !== undefined) {
+        clearInterval(renewalTimer);
       }
     }
   }

@@ -59,15 +59,16 @@ function makeTestHook(
 ) {
   const storage = makeInMemoryStorage();
   const lockoutManager = new BiometricLockoutManager(storage);
-
-  return renderHook(() =>
+  const onSuccess = jest.fn();
+  const rendered = renderHook(() =>
     useBiometricUnlock({
       lockoutManager,
       biometricService,
       passwordService,
-      onSuccess: jest.fn(),
+      onSuccess,
     })
   );
+  return { ...rendered, lockoutManager, onSuccess };
 }
 
 // ─── Tests ────────────────────────────────────────────────────────────────────
@@ -165,5 +166,81 @@ describe('useBiometricUnlock', () => {
 
     expect(result.current.state.passwordError).not.toBeNull();
     expect(result.current.state.phase).toBe('fallback');
+    expect(result.current.state.attemptsRemaining).toBe(2);
+  });
+
+  it('locks the password path after max wrong passwords and rejects a correct password until expiry', async () => {
+    const biometric = makeBiometricService(null);
+    const password = makePasswordService('secret');
+    const { result, lockoutManager, onSuccess } = makeTestHook(biometric, password);
+    await waitFor(() => expect(result.current.state.isLoading).toBe(false));
+
+    act(() => {
+      result.current.switchToPasswordFallback();
+    });
+
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        await result.current.submitPassword('wrong');
+      });
+    }
+
+    expect(result.current.state.phase).toBe('locked');
+    expect(result.current.state.lockoutSecondsRemaining).toBeGreaterThan(0);
+    expect(lockoutManager.isLocked()).toBe(true);
+    expect(onSuccess).not.toHaveBeenCalled();
+
+    const callsBeforeLockedSubmit = (password.authenticate as jest.Mock).mock.calls.length;
+    act(() => {
+      result.current.switchToPasswordFallback();
+    });
+    await act(async () => {
+      await result.current.submitPassword('secret');
+    });
+
+    expect(result.current.state.phase).toBe('locked');
+    expect(result.current.state.feedbackMessage).toMatch(/Try again in/);
+    expect(password.authenticate).toHaveBeenCalledTimes(callsBeforeLockedSubmit);
+    expect(onSuccess).not.toHaveBeenCalled();
+
+    await act(async () => {
+      jest.advanceTimersByTime(31_000);
+    });
+    expect(result.current.state.phase).toBe('idle');
+
+    act(() => {
+      result.current.switchToPasswordFallback();
+    });
+    await act(async () => {
+      await result.current.submitPassword('secret');
+    });
+
+    expect(result.current.state.phase).toBe('success');
+    expect(onSuccess).toHaveBeenCalledWith({ success: true, method: 'password' });
+  });
+
+  it('resets the password failure count after a successful unlock', async () => {
+    const biometric = makeBiometricService(null);
+    const { result, lockoutManager } = makeTestHook(biometric, makePasswordService('secret'));
+    await waitFor(() => expect(result.current.state.isLoading).toBe(false));
+
+    act(() => {
+      result.current.switchToPasswordFallback();
+    });
+    await act(async () => {
+      await result.current.submitPassword('wrong');
+    });
+    await act(async () => {
+      await result.current.submitPassword('wrong');
+    });
+    expect(lockoutManager.getState().failedAttempts).toBe(2);
+
+    await act(async () => {
+      await result.current.submitPassword('secret');
+    });
+
+    expect(result.current.state.phase).toBe('success');
+    expect(lockoutManager.getState().failedAttempts).toBe(0);
+    expect(lockoutManager.getState().lockedUntil).toBeNull();
   });
 });

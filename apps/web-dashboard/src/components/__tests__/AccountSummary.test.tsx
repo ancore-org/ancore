@@ -28,9 +28,18 @@ describe('AccountSummary', () => {
       </TableDensityProvider>
     );
     expect(screen.getByText('GABC...XYZ')).toBeInTheDocument();
-    expect(screen.getByText('500.50 XLM')).toBeInTheDocument();
+    expect(screen.getByText('500.5 XLM')).toBeInTheDocument();
     expect(screen.getByText('active')).toBeInTheDocument();
     expect(screen.getByText(MOCK_ACCOUNT.lastActivity.toLocaleDateString())).toBeInTheDocument();
+  });
+
+  it('renders sub-cent balances without rounding them to zero', () => {
+    render(
+      <TableDensityProvider>
+        <AccountSummary account={{ ...MOCK_ACCOUNT, balance: 0.004 }} />
+      </TableDensityProvider>
+    );
+    expect(screen.getByText('0.004 XLM')).toBeInTheDocument();
   });
 
   it('renders inactive status', () => {

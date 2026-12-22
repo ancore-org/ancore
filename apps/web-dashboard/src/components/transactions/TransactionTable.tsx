@@ -9,6 +9,7 @@ import {
   sortTransactions,
 } from './transaction-table-state';
 import type { Transaction, TransactionSortKey, TransactionTableState } from './transaction-types';
+import { formatAssetAmountValue } from '../../lib/format-asset-amount';
 
 interface TransactionTableProps {
   transactions: Transaction[];
@@ -44,7 +45,7 @@ const SORT_LABELS: Record<TransactionSortKey, string> = {
 };
 
 function formatAmount(amount: number, asset = 'XLM'): string {
-  const formatted = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2 }).format(amount);
+  const formatted = formatAssetAmountValue(amount);
   return asset === 'USD' ? `$${formatted}` : `${formatted} ${asset}`;
 }
 

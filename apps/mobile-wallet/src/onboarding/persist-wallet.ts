@@ -31,18 +31,17 @@ export async function persistOnboardedWallet({
     throw new Error('Failed to unlock vault after onboarding');
   }
 
-  // Persist account using the new unified API
+  // Persist account using the new unified API. The vault record is already
+  // encrypted with the vault key, so store the normalized mnemonic directly
+  // instead of double-encrypting it with a password the signing path cannot use.
   const storageManager = getSharedStorageManager();
   const accountPersistence = createAccountPersistence(storageManager);
-  if (!wallet.encryptedMnemonic) {
-    throw new Error('Failed to encrypt mnemonic');
-  }
 
   await accountPersistence.persistAccount({
     id: accountId,
     address: wallet.publicKey,
     label,
-    keyMaterial: JSON.stringify(wallet.encryptedMnemonic),
+    keyMaterial: wallet.mnemonic,
     accountPayload: {
       publicKey: wallet.publicKey,
       contractId: wallet.contractId,

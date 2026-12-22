@@ -8,19 +8,29 @@ const VALID_SIG = 'b'.repeat(128);
 const ACCOUNT = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
 const RECIPIENT = 'GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
 
-function validBody(startAt: string, frequency: 'daily' | 'once' = 'daily') {
+type TransferPolicySnapshot = NonNullable<
+  Parameters<ScheduledTransferService['create']>[0]['transferPolicy']
+>;
+
+function validBody(
+  startAt: string,
+  frequency: 'daily' | 'once' = 'daily',
+  options: { amount?: string; transferPolicy?: TransferPolicySnapshot } = {}
+) {
+  const amount = options.amount ?? '10.5';
   return {
     accountAddress: ACCOUNT,
     to: RECIPIENT,
-    amount: '10.5',
+    amount,
     asset: 'XLM',
     frequency,
     startAt,
     userApproved: true as const,
+    transferPolicy: options.transferPolicy,
     relayPayload: {
       sessionKey: VALID_KEY,
       operation: 'relay_execute' as const,
-      parameters: { to: RECIPIENT, amount: '10.5', asset: 'XLM' },
+      parameters: { to: RECIPIENT, amount, asset: 'XLM' },
       signature: VALID_SIG,
       nonce: 1,
     },
@@ -158,5 +168,81 @@ describe('ScheduledTransferService execution safeguards', () => {
     expect(executions).toHaveLength(1);
     expect(executions[0].outcome).toBe('success');
     expect(executions[0].transactionId).toBe('tx-once');
+  });
+
+  it('pauses and records a denied execution when the schedule exceeds the daily limit', async () => {
+    const store = new ScheduledTransferStore();
+    const nonceStore = new MemoryNonceStore();
+    const relayService = new RelayService(
+      { verify: () => true },
+      undefined,
+      undefined,
+      undefined,
+      { useMockSubmission: true },
+      nonceStore
+    );
+    const service = new ScheduledTransferService(store, relayService);
+    const start = new Date('2026-01-01T00:00:00.000Z');
+    const transferPolicy = {
+      policy: { dailyLimit: 100, stepUpThreshold: 50 },
+      todayTotal: 0,
+    };
+    const transfer = await service.create(
+      validBody(start.toISOString(), 'once', { amount: '150', transferPolicy }),
+      'caller-a'
+    );
+
+    expect(transfer.transferPolicy).toEqual(transferPolicy);
+    expect(await service.processDueTransfers(start)).toBe(1);
+
+    const updated = store.getById(transfer.id);
+    expect(updated?.status).toBe('paused');
+    expect(updated?.consecutiveFailures).toBe(0);
+    expect(updated?.failureReason).toContain('daily limit');
+
+    const executions = await service.listExecutions(transfer.id, 'caller-a');
+    expect(executions).toHaveLength(1);
+    expect(executions[0].outcome).toBe('failed');
+    expect(executions[0].error).toContain('daily limit');
+    expect(() => nonceStore.assertFresh(VALID_KEY, 1)).not.toThrow();
+    expect(await service.processDueTransfers(new Date('2026-01-02T00:00:00.000Z'))).toBe(0);
+  });
+
+  it('pauses and records a denied execution when a step-up transfer lacks confirmation', async () => {
+    const store = new ScheduledTransferStore();
+    const nonceStore = new MemoryNonceStore();
+    const relayService = new RelayService(
+      { verify: () => true },
+      undefined,
+      undefined,
+      undefined,
+      { useMockSubmission: true },
+      nonceStore
+    );
+    const service = new ScheduledTransferService(store, relayService);
+    const start = new Date('2026-01-01T00:00:00.000Z');
+    const transfer = await service.create(
+      validBody(start.toISOString(), 'once', {
+        amount: '60',
+        transferPolicy: {
+          policy: { dailyLimit: 100, stepUpThreshold: 50 },
+          todayTotal: 0,
+        },
+      }),
+      'caller-a'
+    );
+
+    expect(await service.processDueTransfers(start)).toBe(1);
+
+    const updated = store.getById(transfer.id);
+    expect(updated?.status).toBe('paused');
+    expect(updated?.consecutiveFailures).toBe(0);
+    expect(updated?.failureReason).toContain('step-up');
+
+    const executions = await service.listExecutions(transfer.id, 'caller-a');
+    expect(executions).toHaveLength(1);
+    expect(executions[0].outcome).toBe('failed');
+    expect(executions[0].error).toContain('additional confirmation');
+    expect(() => nonceStore.assertFresh(VALID_KEY, 1)).not.toThrow();
   });
 });

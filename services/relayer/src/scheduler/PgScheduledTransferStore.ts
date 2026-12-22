@@ -21,6 +21,8 @@ import type {
 } from './types';
 
 export const SCHEDULED_TRANSFER_LEASE_TTL_MS = 30_000;
+export const LEASE_TTL_MS = 30_000; // 30 s; must exceed max relay round-trip time
+export const LEASE_RENEWAL_INTERVAL_MS = 10_000; // Renew lease well before TTL expiry
 
 function rowToTransfer(row: Record<string, unknown>): ScheduledTransfer {
   return {
@@ -38,6 +40,9 @@ function rowToTransfer(row: Record<string, unknown>): ScheduledTransfer {
     note: row.note as string | undefined,
     userApprovedAt: (row.user_approved_at as Date).toISOString(),
     relayPayload: row.relay_payload as ScheduledTransfer['relayPayload'],
+    transferPolicy: row.transfer_policy
+      ? (row.transfer_policy as ScheduledTransfer['transferPolicy'])
+      : undefined,
     consecutiveFailures: row.consecutive_failures as number,
     createdAt: (row.created_at as Date).toISOString(),
     updatedAt: (row.updated_at as Date).toISOString(),
@@ -71,8 +76,8 @@ export class PgScheduledTransferStore {
     const result = await this.pool.query<Record<string, unknown>>(
       `INSERT INTO scheduled_transfers
          (account_id, caller_id, to_address, amount, asset, frequency,
-          start_at, next_run_at, end_at, note, relay_payload, user_approved_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+          start_at, next_run_at, end_at, note, relay_payload, transfer_policy, user_approved_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
        RETURNING *`,
       [
         input.accountAddress,
@@ -86,6 +91,7 @@ export class PgScheduledTransferStore {
         input.endAt ? new Date(input.endAt) : null,
         input.note ?? null,
         JSON.stringify(input.relayPayload),
+        input.transferPolicy ? JSON.stringify(input.transferPolicy) : null,
         now,
       ]
     );
@@ -149,7 +155,8 @@ export class PgScheduledTransferStore {
            updated_at = NOW()
        WHERE id = $6
          AND EXISTS (
-           SELECT 1 FROM scheduled_transfer_leases
+           SELECT 1
+           FROM scheduled_transfer_leases
            WHERE transfer_id = $6
              AND worker_id = $7
              AND expires_at > NOW()
@@ -196,28 +203,32 @@ export class PgScheduledTransferStore {
        ON CONFLICT (transfer_id) DO UPDATE
          SET worker_id = EXCLUDED.worker_id,
              acquired_at = NOW(),
-             expires_at = EXCLUDED.expires_at
+             expires_at = NOW() + ($3 * INTERVAL '1 millisecond')
          WHERE scheduled_transfer_leases.expires_at < NOW()
        RETURNING worker_id`,
-      [id, this.workerId, SCHEDULED_TRANSFER_LEASE_TTL_MS]
+      [id, this.workerId, LEASE_TTL_MS]
     );
     // If the INSERT/UPDATE succeeded and we own the row, we got the lease
     if (!result.rowCount || result.rowCount === 0) return false;
     return (result.rows[0] as { worker_id: string }).worker_id === this.workerId;
   }
 
+  /**
+   * Extend the active lease held by this worker using the database clock so
+   * a slow relay execution does not lose its lease mid-flight.
+   */
   async renewLease(id: string): Promise<boolean> {
     const result = await this.pool.query(
       `UPDATE scheduled_transfer_leases
        SET expires_at = NOW() + ($3 * INTERVAL '1 millisecond')
-       WHERE transfer_id = $1 AND worker_id = $2 AND expires_at > NOW()
+       WHERE transfer_id = $1
+         AND worker_id = $2
+         AND expires_at > NOW()
        RETURNING worker_id`,
-      [id, this.workerId, SCHEDULED_TRANSFER_LEASE_TTL_MS]
+      [id, this.workerId, LEASE_TTL_MS]
     );
-    return (
-      result.rowCount === 1 &&
-      (result.rows[0] as { worker_id: string }).worker_id === this.workerId
-    );
+    if (!result.rowCount || result.rowCount === 0) return false;
+    return (result.rows[0] as { worker_id: string }).worker_id === this.workerId;
   }
 
   async releaseLease(id: string): Promise<void> {
@@ -230,6 +241,10 @@ export class PgScheduledTransferStore {
   // Compatibility shims for ScheduledTransferService (which uses the in-memory version)
   tryAcquireProcessing(id: string): Promise<boolean> {
     return this.tryAcquireLease(id);
+  }
+
+  renewProcessing(id: string): Promise<boolean> {
+    return this.renewLease(id);
   }
 
   releaseProcessing(id: string): Promise<void> {

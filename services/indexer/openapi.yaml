@@ -264,7 +264,7 @@ paths:
       summary: List statement rows for a date range
       description: |
         Returns flattened statement rows (timestamp, counterparty, amount,
-        asset, status, memo/reference) for export flows. `from_date` and
+        asset_code, asset_issuer, status, memo/reference) for export flows. `from_date` and
         `to_date` are required; forward-only pagination via `cursor_after`.
       operationId: listStatementRows
       parameters:
@@ -312,7 +312,8 @@ paths:
                     timestamp: '2026-07-01T12:00:00Z'
                     counterparty: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
                     amount: '125.5000000'
-                    asset: 'XLM'
+                    asset_code: 'XLM'
+                    asset_issuer: null
                     status: 'success'
                     memo_or_reference: 'invoice-42'
         '400':
@@ -715,7 +716,8 @@ components:
         - timestamp
         - counterparty
         - amount
-        - asset
+        - asset_code
+        - asset_issuer
         - status
         - memo_or_reference
       properties:
@@ -729,8 +731,15 @@ components:
           type: string
         amount:
           type: string
-        asset:
+          nullable: true
+          description: Null when the source activity did not record an amount.
+        asset_code:
           type: string
+          description: Asset code; `XLM` for native payments, otherwise the credit-asset code (e.g. `USDC`). `unknown` only when neither normalized nor raw asset data exists.
+        asset_issuer:
+          type: string
+          nullable: true
+          description: Issuer account for credit assets; null for native XLM.
         status:
           type: string
           description: Derived from record metadata; `unknown` when absent.

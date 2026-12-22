@@ -1,32 +1,62 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Deploy Soroban contract to testnet and output contract ID
 # Requires: stellar CLI v22.0.1+
 
-set -e
+set -euo pipefail
 
-WASM_FILE="$1"
-NETWORK="testnet"
-DEPLOYER_SECRET="${DEPLOYER_SECRET:-}" # Set this in your environment or pass as env var
-OUTPUT_FILE="contract-deployment.json"
+usage() {
+  echo "Usage: $0 <path-to-contract.wasm>" >&2
+}
 
-if [ -z "$DEPLOYER_SECRET" ]; then
-  echo "DEPLOYER_SECRET environment variable not set."
+if [ $# -lt 1 ] || [ -z "${1:-}" ]; then
+  usage
   exit 1
 fi
 
-# Fund deployer account if needed (Stellar testnet)
-stellar keys fund --network $NETWORK --source $DEPLOYER_SECRET || true
+WASM_FILE="$1"
+NETWORK="${NETWORK:-testnet}"
+DEPLOYER_SECRET="${DEPLOYER_SECRET:-}" # Set this in your environment or pass as env var
+OUTPUT_FILE="${OUTPUT_FILE:-contract-deployment.json}"
+
+if [ ! -f "$WASM_FILE" ]; then
+  echo "WASM file not found: $WASM_FILE" >&2
+  exit 1
+fi
+
+if [ -z "$DEPLOYER_SECRET" ]; then
+  echo "DEPLOYER_SECRET environment variable not set." >&2
+  exit 1
+fi
+
+# Register an ephemeral CLI identity via stdin/env so the secret never appears in argv or ps.
+DEPLOYER_IDENTITY="ancore-deployer-$$"
+cleanup() {
+  stellar keys rm "$DEPLOYER_IDENTITY" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+printf '%s\n' "$DEPLOYER_SECRET" | STELLAR_SECRET_KEY="$DEPLOYER_SECRET" \
+  stellar keys add "$DEPLOYER_IDENTITY" --secret-key --overwrite >/dev/null
+
+# Fund deployer account if needed (Stellar testnet); fail on real funding errors.
+if ! FUND_OUTPUT="$(stellar keys fund "$DEPLOYER_IDENTITY" --network "$NETWORK" 2>&1)"; then
+  if ! printf '%s' "$FUND_OUTPUT" | grep -qiE "already[[:space:]_-]*exist|already[[:space:]]+funded"; then
+    echo "Failed to fund deployer account on $NETWORK: $FUND_OUTPUT" >&2
+    exit 1
+  fi
+fi
 
 # Deploy contract
-CONTRACT_ID=$(stellar contract deploy --network $NETWORK --source $DEPLOYER_SECRET --wasm $WASM_FILE | grep 'Contract ID:' | awk '{print $NF}')
+DEPLOY_OUTPUT="$(stellar contract deploy --network "$NETWORK" --source "$DEPLOYER_IDENTITY" --wasm "$WASM_FILE")"
+CONTRACT_ID="$(printf '%s\n' "$DEPLOY_OUTPUT" | grep 'Contract ID:' | awk '{print $NF}')"
 
 if [ -z "$CONTRACT_ID" ]; then
-  echo "Contract deployment failed."
+  echo "Contract deployment failed." >&2
   exit 1
 fi
 
 # Output contract ID to JSON file
-cat <<EOF > $OUTPUT_FILE
+cat <<EOF > "$OUTPUT_FILE"
 {
   "network": "$NETWORK",
   "contract_id": "$CONTRACT_ID"

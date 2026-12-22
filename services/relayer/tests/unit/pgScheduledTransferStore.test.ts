@@ -4,7 +4,10 @@
  * Uses an in-process mock of the pg Pool so no real database is required.
  */
 
-import { PgScheduledTransferStore } from '../../src/scheduler/PgScheduledTransferStore';
+import {
+  LEASE_TTL_MS,
+  PgScheduledTransferStore,
+} from '../../src/scheduler/PgScheduledTransferStore';
 import type { CreateScheduledTransferInput } from '../../src/scheduler/types';
 
 // ── Pool mock helpers ──────────────────────────────────────────────────────────
@@ -184,6 +187,54 @@ describe('PgScheduledTransferStore.tryAcquireLease', () => {
     const acquired = await store.tryAcquireLease('xfer-uuid-1');
     expect(acquired).toBe(false);
   });
+
+  it('computes expires_at in SQL using NOW() instead of the app clock', async () => {
+    const pool = {
+      query: jest.fn().mockResolvedValue({ rows: [], rowCount: 0 }),
+    };
+    const store = new PgScheduledTransferStore(pool as never);
+    await store.tryAcquireLease('xfer-uuid-1');
+
+    const [sql, params] = pool.query.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain("NOW() + ($3 * INTERVAL '1 millisecond')");
+    expect(params[0]).toBe('xfer-uuid-1');
+    expect(params[2]).toBe(LEASE_TTL_MS);
+    expect(params[2]).not.toBeInstanceOf(Date);
+  });
+});
+
+describe('PgScheduledTransferStore.renewLease', () => {
+  it('extends expires_at using SQL NOW() when this worker holds an active lease', async () => {
+    const pool = {
+      query: jest
+        .fn()
+        .mockImplementation((_sql: string, params: unknown[]) =>
+          Promise.resolve({ rows: [{ worker_id: params[1] }], rowCount: 1 })
+        ),
+    };
+    const store = new PgScheduledTransferStore(pool as never);
+
+    const renewed = await store.renewLease('xfer-uuid-1');
+    expect(renewed).toBe(true);
+
+    const [sql, params] = pool.query.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain('UPDATE scheduled_transfer_leases');
+    expect(sql).toContain("SET expires_at = NOW() + ($3 * INTERVAL '1 millisecond')");
+    expect(sql).toContain('worker_id = $2');
+    expect(sql).toContain('expires_at > NOW()');
+    expect(params[0]).toBe('xfer-uuid-1');
+    expect(params[2]).toBe(LEASE_TTL_MS);
+  });
+
+  it('returns false when the lease expired or is held by another worker', async () => {
+    const pool = {
+      query: jest.fn().mockResolvedValue({ rows: [], rowCount: 0 }),
+    };
+    const store = new PgScheduledTransferStore(pool as never);
+
+    const renewed = await store.renewLease('xfer-uuid-1');
+    expect(renewed).toBe(false);
+  });
 });
 
 describe('PgScheduledTransferStore.renewLease', () => {
@@ -281,6 +332,7 @@ describe('PgScheduledTransferStore.updateAfterExecution', () => {
     const call = pool.query.mock.calls[0];
     const sql = call[0] as string;
     const params = call[1] as unknown[];
+    const workerId = (store as unknown as { workerId: string }).workerId;
     expect(sql).toContain('failure_reason = $5');
     expect(sql).toContain('WHERE id = $6');
     expect(sql).toContain('worker_id = $7');
@@ -309,5 +361,23 @@ describe('PgScheduledTransferStore.updateAfterExecution', () => {
 
     expect(result).toBeUndefined();
     expect(pool.query.mock.calls[0][0]).toContain('worker_id = $7');
+      workerId,
+    ]);
+  });
+
+  it('returns undefined when the lease is no longer held by this worker', async () => {
+    const pool = {
+      query: jest.fn().mockResolvedValue({ rows: [], rowCount: 0 }),
+    };
+    const store = new PgScheduledTransferStore(pool as never);
+
+    const result = await store.updateAfterExecution('xfer-uuid-1', {
+      status: 'completed',
+      nextRunAt: '2026-01-02T00:00:00.000Z',
+      lastExecutionAt: '2026-01-01T00:00:00.000Z',
+      consecutiveFailures: 0,
+    });
+
+    expect(result).toBeUndefined();
   });
 });

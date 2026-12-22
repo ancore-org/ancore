@@ -8,10 +8,50 @@ import {
   formatRetryMessage,
   recordUnlockFailure,
   resetUnlockAttempts,
+  loadUnlockAttemptState,
+  saveUnlockAttemptState,
+  clearUnlockAttemptState,
   type UnlockAttemptState,
 } from '../unlock-rate-limit';
 
+type SessionStorageMock = {
+  data: Map<string, unknown>;
+  area: {
+    get(key: string, callback: (result: Record<string, unknown>) => void): void;
+    set(items: Record<string, unknown>, callback?: () => void): void;
+    remove(key: string, callback?: () => void): void;
+  };
+};
+
+function installSessionStorage(): SessionStorageMock {
+  const data = new Map<string, unknown>();
+  const mock: SessionStorageMock = {
+    data,
+    area: {
+      get(key, callback) {
+        callback({ [key]: data.get(key) });
+      },
+      set(items, callback) {
+        for (const [key, value] of Object.entries(items)) {
+          data.set(key, value);
+        }
+        callback?.();
+      },
+      remove(key, callback) {
+        data.delete(key);
+        callback?.();
+      },
+    },
+  };
+  (globalThis as { chrome?: unknown }).chrome = {
+    storage: { session: mock.area },
+  };
+  return mock;
+}
+
 describe('unlock-rate-limit', () => {
+  const originalChrome = (globalThis as { chrome?: unknown }).chrome;
+
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-05-30T12:00:00.000Z'));
@@ -19,6 +59,7 @@ describe('unlock-rate-limit', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    (globalThis as { chrome?: unknown }).chrome = originalChrome;
   });
 
   describe('calculateUnlockBackoffMs', () => {
@@ -176,6 +217,55 @@ describe('unlock-rate-limit', () => {
       state = resetUnlockAttempts();
       expect(state.failedAttempts).toBe(0);
       expect(state.lockedUntil).toBeNull();
+    });
+  });
+
+  describe('loadUnlockAttemptState', () => {
+    it('keeps failedAttempts when the lock has expired', async () => {
+      installSessionStorage();
+      const expiredState: UnlockAttemptState = {
+        failedAttempts: UNLOCK_MAX_ATTEMPTS,
+        lockedUntil: Date.now() - 1_000,
+      };
+
+      await saveUnlockAttemptState(expiredState);
+
+      await expect(loadUnlockAttemptState()).resolves.toEqual(expiredState);
+    });
+
+    it('grows backoff to the cap across consecutive failures with advancing time', async () => {
+      installSessionStorage();
+
+      let state = resetUnlockAttempts();
+      for (let attempts = 1; attempts <= UNLOCK_MAX_ATTEMPTS + 6; attempts += 1) {
+        const loaded = await loadUnlockAttemptState();
+        state = recordUnlockFailure(loaded, Date.now());
+        expect(state.failedAttempts).toBe(attempts);
+
+        if (attempts >= UNLOCK_MAX_ATTEMPTS && attempts < UNLOCK_MAX_ATTEMPTS + 6) {
+          expect(state.lockedUntil).not.toBeNull();
+          vi.advanceTimersByTime(state.lockedUntil! - Date.now() + 1);
+        }
+        await saveUnlockAttemptState(state);
+      }
+
+      expect(checkUnlockRateLimit(state, Date.now()).retryAfterMs).toBe(UNLOCK_MAX_BACKOFF_MS);
+    });
+
+    it('resets failedAttempts to zero after a successful unlock', async () => {
+      installSessionStorage();
+
+      let state = resetUnlockAttempts();
+      for (let i = 0; i < UNLOCK_MAX_ATTEMPTS + 1; i += 1) {
+        state = recordUnlockFailure(state);
+        vi.advanceTimersByTime(UNLOCK_MAX_BACKOFF_MS);
+      }
+      await saveUnlockAttemptState(state);
+      expect(state.failedAttempts).toBe(UNLOCK_MAX_ATTEMPTS + 1);
+
+      await clearUnlockAttemptState();
+
+      await expect(loadUnlockAttemptState()).resolves.toEqual(resetUnlockAttempts());
     });
   });
 

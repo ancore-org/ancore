@@ -362,6 +362,61 @@ describe('RelayService', () => {
     });
   });
 
+  describe('atomic nonce reservation', () => {
+    it('allows only one of two concurrent executions with the same nonce', async () => {
+      const nonceStore = new MemoryNonceStore();
+      mockedGetSessionKey.mockClear();
+      let resolveLookup!: (value: typeof MOCK_SESSION_KEY) => void;
+      const delayedLookup = new Promise<typeof MOCK_SESSION_KEY>((resolve) => {
+        resolveLookup = resolve;
+      });
+      mockedGetSessionKey.mockReturnValueOnce(delayedLookup as never);
+      const svc = new RelayService(
+        makeSignatureService(true),
+        undefined,
+        undefined,
+        undefined,
+        { useMockSubmission: true },
+        nonceStore
+      );
+
+      const first = svc.executeRelay(makeRequest({ nonce: 55 }));
+      const second = await svc.executeRelay(makeRequest({ nonce: 55 }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(second.success).toBe(false);
+      expect(second.error?.code).toBe('NONCE_REPLAY');
+      expect(second.error?.message).toBe('Nonce already used');
+      expect(mockedGetSessionKey).toHaveBeenCalledTimes(1);
+
+      resolveLookup(MOCK_SESSION_KEY);
+      await expect(first).resolves.toMatchObject({ success: true });
+      expect(() => nonceStore.assertFresh(VALID_KEY, 55)).toThrow('Nonce already used');
+    });
+
+    it('releases the reservation when validation fails after reservation', async () => {
+      const nonceStore = new MemoryNonceStore();
+      mockedGetSessionKey.mockResolvedValueOnce(null as never);
+      const svc = new RelayService(
+        makeSignatureService(true),
+        undefined,
+        undefined,
+        undefined,
+        { useMockSubmission: true },
+        nonceStore
+      );
+
+      const failed = await svc.executeRelay(makeRequest({ nonce: 77 }));
+      expect(failed.success).toBe(false);
+      expect(failed.error?.code).toBe('INVALID_SIGNATURE');
+      expect(() => nonceStore.assertFresh(VALID_KEY, 77)).not.toThrow();
+
+      mockedGetSessionKey.mockResolvedValueOnce(MOCK_SESSION_KEY);
+      const ok = await svc.executeRelay(makeRequest({ nonce: 77 }));
+      expect(ok.success).toBe(true);
+    });
+  });
+
   describe('health', () => {
     it('returns status ok with uptime and timestamp', () => {
       const svc = new RelayService(

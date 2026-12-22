@@ -10,7 +10,7 @@ export type InvoicePaymentStatus = 'pending' | 'completed' | 'failed';
 
 const stellarAddressSchema = z
   .string()
-  .regex(/^G[A-Z0-9]{55}$/, 'Must be a valid Stellar public key (G...)');
+  .regex(/^G[A-Z2-7]{55}$/, 'Must be a valid Stellar public key (G...)');
 
 const isoDateTimeSchema = z.string().datetime({ offset: true });
 

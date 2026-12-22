@@ -9,6 +9,9 @@ module.exports = {
   // matching apps/web-dashboard's vitest poolOptions fix for the same issue.
   maxWorkers: 2,
   testEnvironment: 'node',
-  testMatch: ['**/__tests__/smoke.test.js'],
+  moduleNameMapper: {
+    '^@ancore/mobile-wallet$': '<rootDir>/../mobile-wallet/src/index.ts',
+  },
+  testMatch: ['**/__tests__/smoke.test.js', '**/__tests__/App.test.tsx'],
   testPathIgnorePatterns: ['/node_modules/', '/android/', '/ios/'],
 };
