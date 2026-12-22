@@ -14,9 +14,18 @@ import {
   migrateOnboardedWalletKeyMaterial,
   persistOnboardedWallet,
 } from '../../onboarding/persist-wallet';
+import { Keypair, TransactionBuilder, Account } from '@stellar/stellar-sdk';
+import { encryptSecretKey } from '@ancore/crypto';
+
+import { persistOnboardedWallet } from '../../onboarding/persist-wallet';
+import { createVaultSignService } from '../../providers/mobile-sign-service';
 import { MemorySecureStoreAdapter } from '../../storage';
 import { getSigningKeypair } from '../signing-key';
-import { getSharedStorageManager, resetSharedStorageManagerForTests } from '../storage-manager';
+import {
+  getSharedStorageManager,
+  resetSharedStorageManagerForTests,
+  unlockSharedStorageManager,
+} from '../storage-manager';
 
 jest.mock(
   'react-native',
@@ -39,6 +48,7 @@ globalThis.btoa = (value: string) => Buffer.from(value, 'binary').toString('base
 globalThis.atob = (value: string) => Buffer.from(value, 'base64').toString('binary');
 
 const PASSWORD = 'correct horse battery staple';
+const NETWORK_PASSPHRASE = 'Test SDF Network ; September 2015';
 
 // SEP-0005 test vector 1, account m/44'/148'/0'.
 const KNOWN_MNEMONIC = 'illness spike retreat truth genius clock brain pass fit cave bargain toe';
@@ -170,6 +180,55 @@ describe('getSigningKeypair (#1841)', () => {
 
       const account = await accountPersistence.loadAccount('primary');
       expect(account?.secret.keyMaterial).toBe(KNOWN_MNEMONIC);
+    it('signs a test transaction after onboarding', async () => {
+      resetSharedStorageManagerForTests(adapter);
+      await persistOnboardedWallet({ mnemonic: KNOWN_MNEMONIC, password: PASSWORD });
+
+      const unsigned = new TransactionBuilder(new Account(KNOWN_PUBLIC_KEY, '1'), {
+        fee: '100',
+        networkPassphrase: NETWORK_PASSPHRASE,
+      })
+        .setTimeout(0)
+        .build()
+        .toXDR();
+
+      const service = createVaultSignService({ network: 'testnet' });
+      const { signedXdr } = await service.signTransaction(unsigned);
+      const parsed = TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE);
+
+      expect(signedXdr).not.toBe(unsigned);
+      expect(parsed.signatures).toHaveLength(1);
+      expect(
+        Keypair.fromPublicKey(KNOWN_PUBLIC_KEY).verify(
+          parsed.hash(),
+          parsed.signatures[0].signature()
+        )
+      ).toBe(true);
+    });
+
+    it('migrates a double-encrypted key material record on unlock', async () => {
+      resetSharedStorageManagerForTests(adapter);
+      const seeding = getSharedStorageManager();
+      await seeding.unlock(PASSWORD);
+      await seeding.saveItem('vault_accounts', {
+        primary: {
+          metadata: {
+            id: 'primary',
+            address: KNOWN_PUBLIC_KEY,
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          },
+          secret: {
+            keyMaterial: JSON.stringify(await encryptSecretKey(KNOWN_MNEMONIC, PASSWORD)),
+            accountPayload: {},
+          },
+        },
+      });
+      seeding.lock();
+      resetSharedStorageManagerForTests(adapter);
+
+      await expect(unlockSharedStorageManager(PASSWORD)).resolves.toBe(true);
+
       const keypair = await getSigningKeypair();
       expect(keypair.publicKey()).toBe(KNOWN_PUBLIC_KEY);
     });

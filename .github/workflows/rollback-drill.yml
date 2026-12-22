@@ -1,9 +1,9 @@
 name: Rollback Drill
 
 on:
-  # Scheduled: every two weeks on Monday at 09:00 UTC
+  # Scheduled: twice monthly on the 1st and 15th at 09:00 UTC
   schedule:
-    - cron: '0 9 * * 1/14'
+    - cron: '0 9 1,15 * *'
   # Manual trigger for ad-hoc drills or pre-release verification
   workflow_dispatch:
     inputs:
@@ -48,13 +48,28 @@ jobs:
 
       - name: Resolve tags
         id: tags
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+          INPUT_PREVIOUS_TAG: ${{ github.event.inputs.previous_tag }}
+          INPUT_DRY_RUN: ${{ github.event.inputs.dry_run }}
+          INPUT_ENV: ${{ github.event.inputs.env }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            SEMVER_RE='^v[0-9]+\.[0-9]+\.[0-9]+$'
+            if [[ ! "$INPUT_RELEASE_TAG" =~ $SEMVER_RE ]]; then
+              printf 'ERROR: Invalid release_tag: %s\n' "$INPUT_RELEASE_TAG" >&2
+              exit 1
+            fi
+            if [[ ! "$INPUT_PREVIOUS_TAG" =~ $SEMVER_RE ]]; then
+              printf 'ERROR: Invalid previous_tag: %s\n' "$INPUT_PREVIOUS_TAG" >&2
+              exit 1
+            fi
             {
-              echo "release_tag=${{ github.event.inputs.release_tag }}"
-              echo "previous_tag=${{ github.event.inputs.previous_tag }}"
-              echo "dry_run=${{ github.event.inputs.dry_run }}"
-              echo "env=${{ github.event.inputs.env }}"
+              printf 'release_tag=%s\n' "$INPUT_RELEASE_TAG"
+              printf 'previous_tag=%s\n' "$INPUT_PREVIOUS_TAG"
+              printf 'dry_run=%s\n' "$INPUT_DRY_RUN"
+              printf 'env=%s\n' "$INPUT_ENV"
             } >> "$GITHUB_OUTPUT"
           else
             # Scheduled: use the two most recent semver tags
@@ -91,15 +106,19 @@ jobs:
       - name: Run rollback drill
         run: |
           DRY_FLAG=""
-          [[ "${{ needs.resolve-tags.outputs.dry_run }}" == "true" ]] && DRY_FLAG="--dry-run"
+          [[ "$DRILL_DRY_RUN" == "true" ]] && DRY_FLAG="--dry-run"
 
           ./scripts/release/rollback-drill.sh \
-            --env       "${{ needs.resolve-tags.outputs.env }}" \
-            --release   "${{ needs.resolve-tags.outputs.release_tag }}" \
-            --previous  "${{ needs.resolve-tags.outputs.previous_tag }}" \
+            --env       "$DRILL_ENV" \
+            --release   "$DRILL_RELEASE_TAG" \
+            --previous  "$DRILL_PREVIOUS_TAG" \
             --artifacts ./rollback-artifacts \
             $DRY_FLAG
         env:
+          DRILL_DRY_RUN: ${{ needs.resolve-tags.outputs.dry_run }}
+          DRILL_ENV: ${{ needs.resolve-tags.outputs.env }}
+          DRILL_RELEASE_TAG: ${{ needs.resolve-tags.outputs.release_tag }}
+          DRILL_PREVIOUS_TAG: ${{ needs.resolve-tags.outputs.previous_tag }}
           STELLAR_NETWORK: ${{ vars.STELLAR_NETWORK || 'testnet' }}
           # DEPLOYER_SECRET and DATABASE_URL intentionally omitted in dry-run CI
           # Set them as repository secrets for live drills

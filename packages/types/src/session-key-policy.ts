@@ -23,7 +23,7 @@ export const SessionKeyPolicySchema = z
       .min(1, 'permissions must be an integer bitmask between 1 and 15')
       .max(15, 'permissions must be an integer bitmask between 1 and 15'),
     allowedContracts: z
-      .array(z.string().regex(/^C[A-Z0-9]{55}$/, 'Invalid contract C-address'))
+      .array(z.string().regex(/^C[A-Z2-7]{55}$/, 'Invalid contract C-address'))
       .optional(),
     maxAmountPerCall: z
       .string()

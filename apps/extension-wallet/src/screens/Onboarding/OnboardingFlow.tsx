@@ -4,6 +4,7 @@ import { ChevronRight, Download } from 'lucide-react';
 import { validateMnemonicStrength, MnemonicValidationError } from '@ancore/crypto';
 import { useOnboarding } from '@/hooks/useOnboarding';
 import { useExtensionAuth } from '@/router/AuthGuard';
+import { useSettingsStore } from '@/stores/settings';
 import { WelcomeScreen } from './WelcomeScreen';
 import { MnemonicScreen } from './MnemonicScreen';
 import { VerifyMnemonicScreen } from './VerifyMnemonicScreen';
@@ -152,6 +153,7 @@ function WalletImportScreen({
 export function OnboardingFlow() {
   const navigate = useNavigate();
   const { completeOnboarding } = useExtensionAuth();
+  const network = useSettingsStore((state) => state.network);
   const [flowMode, setFlowMode] = React.useState<FlowMode>('create');
   const [deployStatus, setDeployStatus] = React.useState<
     'idle' | 'deploying' | 'funding' | 'initializing' | 'success' | 'error'
@@ -209,13 +211,13 @@ export function OnboardingFlow() {
 
   const handleDeploy = React.useCallback(async () => {
     setDeployStatus('funding');
-    const result = await deployAccount('testnet');
+    const result = await deployAccount(network);
     if (result) {
       setDeployStatus('success');
     } else {
       setDeployStatus('error');
     }
-  }, [deployAccount]);
+  }, [deployAccount, network]);
 
   // Retry deployment WITHOUT discarding the mnemonic/password the user already
   // provided. Clears the error and re-runs the deploy step.
@@ -296,6 +298,7 @@ export function OnboardingFlow() {
         status={deployStatus}
         txHash={account?.txHash}
         alreadyDeployed={account?.alreadyDeployed}
+        network={network}
         onComplete={handleComplete}
         onRetry={handleDeployRetry}
         onBack={goToPreviousStep}
@@ -308,6 +311,7 @@ export function OnboardingFlow() {
       <SuccessScreen
         publicKey={account.publicKey}
         contractId={account.contractId}
+        network={network}
         onComplete={handleComplete}
       />
     );

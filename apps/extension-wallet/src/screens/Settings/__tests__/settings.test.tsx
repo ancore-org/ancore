@@ -513,6 +513,13 @@ describe('SettingsScreen', () => {
     expect(screen.getAllByText('Mainnet').length).toBeGreaterThanOrEqual(1);
   });
 
+  it('does not render the demo toast group in production Settings', () => {
+    renderSettingsScreen();
+
+    expect(screen.queryByText('Notifications (Demo)')).not.toBeInTheDocument();
+    expect(screen.queryByText('Success Toast')).not.toBeInTheDocument();
+  });
+
   it('renders SettingsScreen copy from i18n keys', () => {
     renderSettingsScreen();
     expect(screen.getByText(i18n.t('settings.title'))).toBeInTheDocument();

@@ -151,9 +151,48 @@ describe('relayer env schema', () => {
       );
     });
 
-    it('accepts a custom network passphrase', () => {
+    it('derives the RPC URL and passphrase from STELLAR_NETWORK', () => {
+      const mainnet = parseEnv({ STELLAR_NETWORK: 'mainnet' });
+      expect(mainnet.RPC_URL).toBe('https://soroban-mainnet.stellar.org');
+      expect(mainnet.NETWORK_PASSPHRASE).toBe('Public Global Stellar Network ; September 2015');
+
+      const futurenet = parseEnv({ STELLAR_NETWORK: 'futurenet' });
+      expect(futurenet.RPC_URL).toBe('https://rpc-futurenet.stellar.org');
+      expect(futurenet.NETWORK_PASSPHRASE).toBe('Test SDF Future Network ; October 2022');
+
+      const local = parseEnv({ STELLAR_NETWORK: 'local' });
+      expect(local.RPC_URL).toBe('http://localhost:8000/soroban/rpc');
+      expect(local.NETWORK_PASSPHRASE).toBe('Standalone Network ; February 2017');
+    });
+
+    it('accepts explicit values that match STELLAR_NETWORK', () => {
       const passphrase = 'Public Global Stellar Network ; September 2015';
-      expect(parseEnv({ NETWORK_PASSPHRASE: passphrase }).NETWORK_PASSPHRASE).toBe(passphrase);
+      const env = parseEnv({
+        STELLAR_NETWORK: 'mainnet',
+        STELLAR_NETWORK_PASSPHRASE: passphrase,
+        NETWORK_PASSPHRASE: passphrase,
+        RPC_URL: 'https://rpc.example.com',
+      });
+      expect(env.NETWORK_PASSPHRASE).toBe(passphrase);
+      expect(env.RPC_URL).toBe('https://rpc.example.com');
+    });
+
+    it('rejects a STELLAR_NETWORK_PASSPHRASE that does not match STELLAR_NETWORK', () => {
+      expect(() =>
+        parseEnv({
+          STELLAR_NETWORK: 'mainnet',
+          STELLAR_NETWORK_PASSPHRASE: 'Test SDF Network ; September 2015',
+        })
+      ).toThrow(/STELLAR_NETWORK_PASSPHRASE: must match the passphrase/);
+    });
+
+    it('rejects a NETWORK_PASSPHRASE that does not match STELLAR_NETWORK', () => {
+      expect(() =>
+        parseEnv({
+          STELLAR_NETWORK: 'mainnet',
+          NETWORK_PASSPHRASE: 'Test SDF Network ; September 2015',
+        })
+      ).toThrow(/NETWORK_PASSPHRASE: must match the passphrase/);
     });
 
     it('accepts every supported STELLAR_NETWORK value', () => {

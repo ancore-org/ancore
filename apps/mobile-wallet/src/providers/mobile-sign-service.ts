@@ -96,6 +96,23 @@ export function createVaultSignService(options: CreateVaultSignServiceOptions = 
           ]),
         ])
       );
+      const credentials = entry.credentials();
+      if (credentials.switch().name !== 'sorobanCredentialsAddress') {
+        throw new Error('Unsupported auth entry credentials');
+      }
+
+      const addressCredentials = credentials.address();
+      const preimage = xdr.HashIdPreimage.envelopeTypeSorobanAuthorization(
+        new xdr.HashIdPreimageSorobanAuthorization({
+          networkId: stellarHash(Buffer.from(networkPassphrase)),
+          nonce: addressCredentials.nonce(),
+          signatureExpirationLedger: addressCredentials.signatureExpirationLedger(),
+          invocation: entry.rootInvocation(),
+        })
+      );
+      const kp = await getSigningKeypair();
+      const signatureHash = stellarHash(preimage.toXDR());
+      const signature = kp.sign(signatureHash);
 
       return { signedAuthEntry: entry.toXDR('base64') };
     },

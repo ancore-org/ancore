@@ -202,6 +202,7 @@ export function MobileAppRoot({ env = DEFAULT_ENV }: { env?: Record<string, stri
         ]}
         onNavigate={(route) => setMainRoute(route === 'settings' ? 'settings' : 'account')}
       >
+        {signingError ? <p role="alert">Signing key unavailable: {signingError}</p> : null}
         {mainRoute === 'settings' ? (
           <SettingsPanel onLock={handleLock} />
         ) : (

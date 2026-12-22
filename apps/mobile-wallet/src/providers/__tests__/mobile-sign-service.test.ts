@@ -5,6 +5,8 @@ import {
   Keypair,
   Networks,
   TransactionBuilder,
+  authorizeEntry,
+  hash,
   xdr,
 } from '@stellar/stellar-sdk';
 
@@ -79,5 +81,69 @@ describe('createVaultSignService', () => {
     const result = await service.signAuthEntry(entry.toXDR('base64'));
 
     expect(result.signedAuthEntry).toBe(expected.toXDR('base64'));
+  const networkPassphrase = 'Test SDF Network ; September 2015';
+
+  function buildInvocation(): xdr.SorobanAuthorizedInvocation {
+    return new xdr.SorobanAuthorizedInvocation({
+      function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+        new xdr.InvokeContractArgs({
+          contractAddress: xdr.ScAddress.scAddressTypeContract(Buffer.alloc(32, 7)),
+          functionName: 'transfer',
+          args: [],
+        })
+      ),
+      subInvocations: [],
+    });
+  }
+
+  function buildAddressAuthEntry(expirationLedger = 12345): xdr.SorobanAuthorizationEntry {
+    return new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+        new xdr.SorobanAddressCredentials({
+          address: xdr.ScAddress.scAddressTypeAccount(kp.xdrPublicKey()),
+          nonce: xdr.Int64.fromString('987654321'),
+          signatureExpirationLedger: expirationLedger,
+          signature: xdr.ScVal.scvVoid(),
+        })
+      ),
+      rootInvocation: buildInvocation(),
+    });
+  }
+
+  it('signs the Soroban authorization preimage hash that stellar-sdk authorizes', async () => {
+    const service = createVaultSignService({ network: 'testnet' });
+    const entry = buildAddressAuthEntry();
+    let referenceHash = Buffer.alloc(0);
+
+    await authorizeEntry(
+      entry,
+      (preimage) => {
+        referenceHash = hash(preimage.toXDR());
+        return kp.sign(referenceHash);
+      },
+      12345,
+      networkPassphrase
+    );
+
+    const result = await service.signAuthEntry(entry.toXDR('base64'));
+    const expectedSignature = kp.sign(referenceHash);
+    const actualSignature = Buffer.from(result.signedAuthEntry, 'base64');
+
+    expect(referenceHash.length).toBeGreaterThan(0);
+    expect(result.signedAuthEntry).toBe(expectedSignature.toString('base64'));
+    expect(actualSignature.equals(expectedSignature)).toBe(true);
+    expect(kp.verify(referenceHash, actualSignature)).toBe(true);
+  });
+
+  it('rejects auth entries without address credentials', async () => {
+    const service = createVaultSignService({ network: 'testnet' });
+    const entry = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(),
+      rootInvocation: buildInvocation(),
+    });
+
+    await expect(service.signAuthEntry(entry.toXDR('base64'))).rejects.toThrow(
+      'Unsupported auth entry credentials'
+    );
   });
 });

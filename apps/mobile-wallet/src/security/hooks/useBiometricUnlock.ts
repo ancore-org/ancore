@@ -284,6 +284,23 @@ export function useBiometricUnlock({
           lockoutSecondsRemaining: secondsRemaining,
           isLoading: false,
           passwordError: `Too many failed attempts. Try again in ${secondsRemaining} second${secondsRemaining === 1 ? '' : 's'}.`,
+      if (lockoutManager.isLocked()) {
+        startCountdown();
+        const lockedState = lockoutManager.getState() as BiometricLockoutState;
+        const secsRemaining = Math.ceil(lockoutManager.remainingLockoutMs() / 1000);
+        setState((prev) => ({
+          ...prev,
+          phase: 'locked',
+          lockout: lockedState,
+          attemptsRemaining: 0,
+          lockoutSecondsRemaining: secsRemaining,
+          isLoading: false,
+          passwordError: null,
+          feedbackMessage: buildFeedbackMessage(
+            lockedState.lastFailureReason ?? 'AUTHENTICATION_FAILED',
+            lockedState,
+            secsRemaining
+          ),
         }));
         return;
       }
@@ -341,6 +358,35 @@ export function useBiometricUnlock({
             ? `Too many failed attempts. Try again in ${secondsRemaining} second${secondsRemaining === 1 ? '' : 's'}.`
             : `Incorrect password. ${attemptsRemaining} attempt${attemptsRemaining === 1 ? '' : 's'} remaining.`,
         }));
+        const newLockout = await lockoutManager.recordFailure('AUTHENTICATION_FAILED');
+        if (!mountedRef.current) {
+          return;
+        }
+        if (lockoutManager.isLocked()) {
+          startCountdown();
+          const secsRemaining = Math.ceil(lockoutManager.remainingLockoutMs() / 1000);
+          setState((prev) => ({
+            ...prev,
+            phase: 'locked',
+            lockout: newLockout,
+            attemptsRemaining: 0,
+            lockoutSecondsRemaining: secsRemaining,
+            isLoading: false,
+            feedbackMessage: buildFeedbackMessage(
+              'AUTHENTICATION_FAILED',
+              newLockout,
+              secsRemaining
+            ),
+          }));
+        } else {
+          setState((prev) => ({
+            ...prev,
+            lockout: newLockout,
+            attemptsRemaining: Math.max(0, BIOMETRIC_MAX_ATTEMPTS - newLockout.failedAttempts),
+            isLoading: false,
+            passwordError: 'Incorrect password. Please try again.',
+          }));
+        }
       }
     },
     [lockoutManager, onSuccess, passwordService, startCountdown, stopCountdown]
