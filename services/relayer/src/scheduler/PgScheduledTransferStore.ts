@@ -21,6 +21,7 @@ import type {
   ScheduledTransferStatus,
 } from './types';
 
+export const SCHEDULED_TRANSFER_LEASE_TTL_MS = 30_000;
 type Queryable = Pick<Pool, 'query'>;
 
 export const LEASE_TTL_MS = 30_000; // 30 s; must exceed max relay round-trip time

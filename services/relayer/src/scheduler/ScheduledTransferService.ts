@@ -3,6 +3,7 @@ import type { RelayExecuteRequest, RelayExecuteResponse, RelayServiceContract } 
 import { nextRetryAfter } from '../queue/backoff';
 import { ScheduledTransferStore } from './ScheduledTransferStore';
 import {
+  SCHEDULED_TRANSFER_LEASE_TTL_MS,
   LEASE_RENEWAL_INTERVAL_MS,
   LEASE_TTL_MS,
   type PgScheduledTransferStore,
@@ -18,6 +19,15 @@ import type {
 } from './types';
 
 const MAX_CONSECUTIVE_FAILURES = 5;
+const RELAY_TIMEOUT_MS = SCHEDULED_TRANSFER_LEASE_TTL_MS - 10_000;
+const LEASE_RENEW_INTERVAL_MS = Math.floor(SCHEDULED_TRANSFER_LEASE_TTL_MS / 3);
+
+class ScheduledRelayTimeoutError extends Error {
+  constructor(readonly releaseLeaseAfter: Promise<void>) {
+    super(`Scheduled relay timed out after ${RELAY_TIMEOUT_MS}ms`);
+    this.name = 'ScheduledRelayTimeoutError';
+  }
+}
 
 /**
  * Maximum time to wait for a single relay execution before aborting.
@@ -130,12 +140,28 @@ export class ScheduledTransferService {
         continue;
       }
 
+      let deferredRelease: Promise<void> | undefined;
       try {
         const executed = await this.executeTransfer(transfer, now);
         if (executed) {
           processed++;
         }
       } catch (err) {
+        if (err instanceof ScheduledRelayTimeoutError) {
+          // Promise.race times out the worker pass but cannot cancel executeRelay itself.
+          deferredRelease = err.releaseLeaseAfter.then(() =>
+            this.store.releaseProcessing(transfer.id)
+          );
+          void deferredRelease.catch((releaseError: unknown) => {
+            rootLogger.error(
+              {
+                scheduledTransferId: transfer.id,
+                error: releaseError instanceof Error ? releaseError.message : String(releaseError),
+              },
+              'scheduled transfer lease release failed after relay timeout'
+            );
+          });
+        }
         // A single transfer must not abort the whole scheduler pass; otherwise
         // one persistently failing transfer blocks every later due transfer.
         rootLogger.error(
@@ -147,7 +173,9 @@ export class ScheduledTransferService {
           'scheduled transfer execution threw'
         );
       } finally {
-        await this.store.releaseProcessing(transfer.id);
+        if (!deferredRelease) {
+          await this.store.releaseProcessing(transfer.id);
+        }
       }
     }
 
@@ -330,6 +358,65 @@ export class ScheduledTransferService {
 
   private async executeRelayWithLeaseRenewal(
     transferId: string,
+    request: RelayExecuteRequest,
+    options?: { signedNonce: number }
+  ) {
+    let leaseLost = false;
+    let renewalError: unknown;
+    let renewalInFlight: Promise<void> | undefined;
+
+    const renewLease = () => {
+      if (!('renewLease' in this.store) || renewalInFlight) return;
+      renewalInFlight = this.store
+        .renewLease(transferId)
+        .then((renewed) => {
+          if (!renewed) leaseLost = true;
+        })
+        .catch((error: unknown) => {
+          renewalError = error;
+        })
+        .finally(() => {
+          renewalInFlight = undefined;
+        });
+    };
+
+    const renewalTimer = setInterval(renewLease, LEASE_RENEW_INTERVAL_MS);
+    const relayExecution = this.relayService.executeRelay(request, options);
+    const relaySettled = relayExecution.then(
+      () => undefined,
+      () => undefined
+    );
+    let timeoutTimer: ReturnType<typeof setTimeout>;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timeoutTimer = setTimeout(
+        () =>
+          reject(
+            new ScheduledRelayTimeoutError(
+              relaySettled.then(async () => {
+                clearInterval(renewalTimer);
+                if (renewalInFlight) await renewalInFlight;
+              })
+            )
+          ),
+        RELAY_TIMEOUT_MS
+      );
+    });
+
+    let deferCleanup = false;
+    try {
+      const response = await Promise.race([relayExecution, timeout]);
+      if (renewalInFlight) await renewalInFlight;
+      if (leaseLost) throw new Error('Scheduled transfer lease was lost during relay execution');
+      if (renewalError) throw renewalError;
+      return response;
+    } catch (error) {
+      if (error instanceof ScheduledRelayTimeoutError) deferCleanup = true;
+      throw error;
+    } finally {
+      clearTimeout(timeoutTimer!);
+      if (!deferCleanup) {
+        clearInterval(renewalTimer);
+        if (renewalInFlight) await renewalInFlight;
     relayRequest: RelayExecuteRequest,
     options?: { signedNonce: number }
   ): Promise<RelayExecuteResponse> {

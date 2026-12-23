@@ -61,6 +61,7 @@ function makeAsyncStore(transfers: ScheduledTransfer[]): jest.Mocked<PgScheduled
     updateAfterExecution: jest.fn().mockResolvedValue(undefined),
     listDue: jest.fn().mockResolvedValue(transfers.filter((t) => t.status === 'active')),
     tryAcquireProcessing: jest.fn().mockResolvedValue(true),
+    renewLease: jest.fn().mockResolvedValue(true),
     renewProcessing: jest.fn().mockResolvedValue(true),
     releaseProcessing: jest.fn().mockResolvedValue(undefined),
     appendExecution: jest.fn().mockResolvedValue(undefined),
@@ -106,6 +107,44 @@ describe('ScheduledTransferService.processDueTransfers — lease acquisition', (
 
     await expect(svc.processDueTransfers(new Date())).resolves.toBeDefined();
     expect(store.releaseProcessing).toHaveBeenCalledWith(transfer.id);
+  });
+
+  it('renews a pending relay and times it out before the lease can expire', async () => {
+    jest.useFakeTimers();
+    try {
+      const transfer = makeTransfer();
+      const store = makeAsyncStore([transfer]);
+      let resolveRelay!: (response: {
+        success: boolean;
+        transactionId: string;
+        gasUsed: number;
+      }) => void;
+      const relayService = {
+        executeRelay: jest.fn().mockReturnValue(
+          new Promise((resolve) => {
+            resolveRelay = resolve;
+          })
+        ),
+      } as unknown as RelayServiceContract;
+      const svc = new ScheduledTransferService(store, relayService);
+
+      const processing = svc.processDueTransfers(new Date());
+      await jest.advanceTimersByTimeAsync(20_000);
+
+      await expect(processing).resolves.toBe(0);
+      expect(store.renewLease).toHaveBeenCalled();
+      const renewalsAtTimeout = store.renewLease.mock.calls.length;
+      expect(store.releaseProcessing).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(store.renewLease).toHaveBeenCalledTimes(renewalsAtTimeout + 1);
+
+      resolveRelay({ success: true, transactionId: 'tx123', gasUsed: 0 });
+      await jest.advanceTimersByTimeAsync(0);
+      expect(store.releaseProcessing).toHaveBeenCalledWith(transfer.id);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 
