@@ -61,13 +61,21 @@ export async function fetchAccountBalance(publicKey: string): Promise<number> {
  * @returns The full account data from Horizon
  * @throws Error if the account is not found or network request fails
  */
+/** Thrown only for a real Horizon 404 on an account lookup (#1939). */
+export class AccountNotFoundError extends Error {
+  constructor(publicKey: string) {
+    super(`Account not found: ${publicKey}`);
+    this.name = 'AccountNotFoundError';
+  }
+}
+
 export async function fetchAccountData(publicKey: string): Promise<HorizonAccountData> {
   const url = `${HORIZON_URL}/accounts/${publicKey}`;
 
   const res = await fetch(url);
   if (!res.ok) {
     if (res.status === 404) {
-      throw new Error(`Account not found: ${publicKey}`);
+      throw new AccountNotFoundError(publicKey);
     }
     throw new Error(`Horizon error: ${res.status} ${res.statusText}`);
   }
