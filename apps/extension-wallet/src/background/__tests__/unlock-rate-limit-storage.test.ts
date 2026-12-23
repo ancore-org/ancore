@@ -185,13 +185,14 @@ describe('unlock-rate-limit persistence', () => {
       expect(await loadUnlockAttemptState()).toEqual(DEFAULT_UNLOCK_ATTEMPT_STATE);
     });
 
-    it('keeps the stored failure count when the lock has expired', async () => {
-      const expiredLock = Date.now() - 1_000;
-      writeStoredRaw(JSON.stringify({ failedAttempts: 4, lockedUntil: expiredLock }));
-      expect(await loadUnlockAttemptState()).toEqual({
-        failedAttempts: 4,
-        lockedUntil: expiredLock,
-      });
+    // Issue #1742: an expired lock must not reset the failure count -- only a
+    // successful unlock (clearUnlockAttemptState) may do that. Resetting here
+    // let the next five wrong passwords through for free every time a lock
+    // expired, so backoff never escalated past its base duration.
+    it('preserves failedAttempts when the stored lock has expired', async () => {
+      const stored = { failedAttempts: 4, lockedUntil: Date.now() - 1_000 };
+      writeStoredRaw(JSON.stringify(stored));
+      expect(await loadUnlockAttemptState()).toEqual(stored);
     });
 
     it('keeps a state whose lock is still active', async () => {
