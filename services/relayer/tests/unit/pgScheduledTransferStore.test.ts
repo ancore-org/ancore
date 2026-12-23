@@ -381,3 +381,156 @@ describe('PgScheduledTransferStore.updateAfterExecution', () => {
     expect(result).toBeUndefined();
   });
 });
+
+describe('PgScheduledTransferStore.hasPendingExecution & listDue pending filter', () => {
+  it('excludes transfers with a pending execution row in listDue SQL', async () => {
+    const row = makeTransferRow({ next_run_at: new Date(Date.now() - 1000) });
+    const pool = makePgPool(new Map([['WHERE st.status', [row]]]));
+    const store = new PgScheduledTransferStore(pool as never);
+
+    await store.listDue(new Date());
+    const sql = pool.query.mock.calls[0][0] as string;
+    expect(sql).toContain("ste.outcome = 'pending'");
+    expect(sql).toContain('NOT EXISTS');
+  });
+
+  it('returns true when a pending execution row exists', async () => {
+    const pool = makePgPool(new Map([["outcome = 'pending'", [{ '?column?': 1 }]]]));
+    const store = new PgScheduledTransferStore(pool as never);
+
+    expect(await store.hasPendingExecution('xfer-uuid-1')).toBe(true);
+  });
+
+  it('returns false when no pending execution row exists', async () => {
+    const pool = makePgPool();
+    const store = new PgScheduledTransferStore(pool as never);
+
+    expect(await store.hasPendingExecution('xfer-uuid-1')).toBe(false);
+  });
+});
+
+describe('PgScheduledTransferStore.completeExecution', () => {
+  it('updates execution row and transfer schedule in a single transaction and commits', async () => {
+    const now = new Date('2026-01-01T00:00:00.000Z');
+    const nextRunAt = new Date('2026-01-02T00:00:00.000Z');
+    const execRow = {
+      id: 'exec-uuid-1',
+      scheduled_transfer_id: 'xfer-uuid-1',
+      executed_at: now,
+      outcome: 'success',
+      nonce: 1,
+      transaction_id: 'tx-abc',
+      error: null,
+    };
+    const transferRow = makeTransferRow({
+      next_run_at: nextRunAt,
+      last_execution_at: now,
+      consecutive_failures: 0,
+    });
+
+    const client = {
+      query: jest.fn().mockImplementation((sql: string) => {
+        if (sql.includes('UPDATE scheduled_transfer_executions')) {
+          return Promise.resolve({ rows: [execRow], rowCount: 1 });
+        }
+        if (sql.includes('UPDATE scheduled_transfers')) {
+          return Promise.resolve({ rows: [transferRow], rowCount: 1 });
+        }
+        return Promise.resolve({ rows: [], rowCount: 0 });
+      }),
+      release: jest.fn(),
+    };
+    const pool = {
+      connect: jest.fn().mockResolvedValue(client),
+      query: jest.fn(),
+    };
+
+    const store = new PgScheduledTransferStore(pool as never);
+    const result = await store.completeExecution(
+      'exec-uuid-1',
+      {
+        scheduledTransferId: 'xfer-uuid-1',
+        executedAt: now.toISOString(),
+        outcome: 'success',
+        nonce: 1,
+        transactionId: 'tx-abc',
+      },
+      {
+        status: 'active',
+        nextRunAt: nextRunAt.toISOString(),
+        lastExecutionAt: now.toISOString(),
+        consecutiveFailures: 0,
+      }
+    );
+
+    expect(pool.connect).toHaveBeenCalledTimes(1);
+    expect(pool.query).not.toHaveBeenCalled();
+    const statements = client.query.mock.calls.map((c: unknown[]) => c[0] as string);
+    expect(statements[0]).toBe('BEGIN');
+    expect(statements[1]).toContain('UPDATE scheduled_transfer_executions');
+    expect(statements[2]).toContain('UPDATE scheduled_transfers');
+    expect(statements[3]).toBe('COMMIT');
+    expect(client.release).toHaveBeenCalledTimes(1);
+    expect(result.execution.outcome).toBe('success');
+    expect(result.execution.nonce).toBe(1);
+    expect(result.transfer?.nextRunAt).toBe(nextRunAt.toISOString());
+  });
+
+  it('rolls back the transaction and releases the client when the schedule update fails', async () => {
+    const now = new Date('2026-01-01T00:00:00.000Z');
+    const execRow = {
+      id: 'exec-uuid-1',
+      scheduled_transfer_id: 'xfer-uuid-1',
+      executed_at: now,
+      outcome: 'success',
+      nonce: 1,
+      transaction_id: 'tx-abc',
+      error: null,
+    };
+
+    const client = {
+      query: jest.fn().mockImplementation((sql: string) => {
+        if (sql.includes('UPDATE scheduled_transfer_executions')) {
+          return Promise.resolve({ rows: [execRow], rowCount: 1 });
+        }
+        if (sql.includes('UPDATE scheduled_transfers')) {
+          return Promise.reject(new Error('schedule update failed'));
+        }
+        return Promise.resolve({ rows: [], rowCount: 0 });
+      }),
+      release: jest.fn(),
+    };
+    const pool = {
+      connect: jest.fn().mockResolvedValue(client),
+      query: jest.fn(),
+    };
+
+    const store = new PgScheduledTransferStore(pool as never);
+    await expect(
+      store.completeExecution(
+        'exec-uuid-1',
+        {
+          scheduledTransferId: 'xfer-uuid-1',
+          executedAt: now.toISOString(),
+          outcome: 'success',
+          nonce: 1,
+          transactionId: 'tx-abc',
+        },
+        {
+          status: 'active',
+          nextRunAt: new Date('2026-01-02T00:00:00.000Z').toISOString(),
+          lastExecutionAt: now.toISOString(),
+          consecutiveFailures: 0,
+        }
+      )
+    ).rejects.toThrow('schedule update failed');
+
+    const statements = client.query.mock.calls.map((c: unknown[]) => c[0] as string);
+    expect(statements[0]).toBe('BEGIN');
+    expect(statements[1]).toContain('UPDATE scheduled_transfer_executions');
+    expect(statements[2]).toContain('UPDATE scheduled_transfers');
+    expect(statements[3]).toBe('ROLLBACK');
+    expect(statements).not.toContain('COMMIT');
+    expect(client.release).toHaveBeenCalledTimes(1);
+  });
+});

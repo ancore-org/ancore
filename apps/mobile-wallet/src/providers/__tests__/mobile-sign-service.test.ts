@@ -1,6 +1,9 @@
 import {
   Account,
+  Address,
+  authorizeEntry,
   Keypair,
+  Networks,
   TransactionBuilder,
   authorizeEntry,
   hash,
@@ -50,6 +53,34 @@ describe('createVaultSignService', () => {
     expect(result.signature).toMatch(/^[0-9a-f]+$/);
   });
 
+  it('signs the Soroban authorization preimage using the SDK reference helper vector', async () => {
+    const service = createVaultSignService({ network: 'testnet' });
+    const address = new Address(kp.publicKey()).toScAddress();
+    const entry = new xdr.SorobanAuthorizationEntry({
+      credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(
+        new xdr.SorobanAddressCredentials({
+          address,
+          nonce: xdr.Int64.fromString('7'),
+          signatureExpirationLedger: 555,
+          signature: xdr.ScVal.scvVoid(),
+        })
+      ),
+      rootInvocation: new xdr.SorobanAuthorizedInvocation({
+        function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+          new xdr.InvokeContractArgs({
+            contractAddress: address,
+            functionName: 'transfer',
+            args: [],
+          })
+        ),
+        subInvocations: [],
+      }),
+    });
+    const expected = await authorizeEntry(entry, kp, 555, Networks.TESTNET);
+
+    const result = await service.signAuthEntry(entry.toXDR('base64'));
+
+    expect(result.signedAuthEntry).toBe(expected.toXDR('base64'));
   const networkPassphrase = 'Test SDF Network ; September 2015';
 
   function buildInvocation(): xdr.SorobanAuthorizedInvocation {

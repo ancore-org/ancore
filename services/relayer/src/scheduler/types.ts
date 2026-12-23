@@ -5,6 +5,7 @@ export type {
   ScheduledExecutionOutcome,
   ScheduledTransfer,
   ScheduledTransferExecutionLog,
+  ScheduledTransferExecutionPatch,
   ScheduledTransferPolicy,
   ScheduledTransferStatus,
 } from './schemas';

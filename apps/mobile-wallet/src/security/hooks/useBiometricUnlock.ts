@@ -119,22 +119,32 @@ export function useBiometricUnlock({
         stopCountdown();
         lockoutManager.isLocked(); // trigger lazy expiry/reset if implemented there
         const refreshedLockout = lockoutManager.getState() as BiometricLockoutState;
-        // Lockout expired — allow retry
-        setState((prev) => ({
-          ...(prev.phase !== 'locked'
-            ? prev
-            : {
-                ...prev,
-                phase: 'idle',
-                lockoutSecondsRemaining: 0,
-                lockout: refreshedLockout,
-                attemptsRemaining: Math.max(
-                  0,
-                  BIOMETRIC_MAX_ATTEMPTS - refreshedLockout.failedAttempts
-                ),
-                feedbackMessage: 'You can try again now.',
-              }),
-        }));
+        setState((prev) => {
+          if (prev.phase !== 'locked' && prev.phase !== 'fallback') return prev;
+          const clearTimedFailures = !refreshedLockout.permanentlyLocked;
+          return {
+            ...prev,
+            phase: refreshedLockout.permanentlyLocked
+              ? 'locked'
+              : prev.phase === 'locked'
+                ? 'idle'
+                : 'fallback',
+            lockoutSecondsRemaining: 0,
+            lockout: clearTimedFailures
+              ? { ...refreshedLockout, failedAttempts: 0, lockedUntil: null, lastFailureReason: null }
+              : refreshedLockout,
+            attemptsRemaining: clearTimedFailures
+              ? BIOMETRIC_MAX_ATTEMPTS
+              : Math.max(0, BIOMETRIC_MAX_ATTEMPTS - refreshedLockout.failedAttempts),
+            feedbackMessage:
+              prev.phase === 'fallback'
+                ? null
+                : clearTimedFailures
+                  ? 'You can try again now.'
+                  : prev.feedbackMessage,
+            passwordError: prev.phase === 'fallback' ? null : prev.passwordError,
+          };
+        });
       } else {
         setState((prev) => ({
           ...prev,
@@ -263,6 +273,17 @@ export function useBiometricUnlock({
 
   const submitPassword = useCallback(
     async (password: string) => {
+      if (lockoutManager.isTemporarilyLocked()) {
+        const secondsRemaining = Math.ceil(lockoutManager.remainingLockoutMs() / 1000);
+        startCountdown();
+        setState((prev) => ({
+          ...prev,
+          phase: 'fallback',
+          lockout: lockoutManager.getState() as BiometricLockoutState,
+          attemptsRemaining: 0,
+          lockoutSecondsRemaining: secondsRemaining,
+          isLoading: false,
+          passwordError: `Too many failed attempts. Try again in ${secondsRemaining} second${secondsRemaining === 1 ? '' : 's'}.`,
       if (lockoutManager.isLocked()) {
         startCountdown();
         const lockedState = lockoutManager.getState() as BiometricLockoutState;
@@ -317,6 +338,26 @@ export function useBiometricUnlock({
         }));
         onSuccess?.({ success: true, method: 'password' });
       } else {
+        const lockout = await lockoutManager.recordFailure('AUTHENTICATION_FAILED');
+        if (!mountedRef.current) {
+          return;
+        }
+        const temporarilyLocked = lockoutManager.isTemporarilyLocked();
+        const secondsRemaining = temporarilyLocked
+          ? Math.ceil(lockoutManager.remainingLockoutMs() / 1000)
+          : 0;
+        const attemptsRemaining = Math.max(0, BIOMETRIC_MAX_ATTEMPTS - lockout.failedAttempts);
+        if (temporarilyLocked) startCountdown();
+        setState((prev) => ({
+          ...prev,
+          lockout,
+          attemptsRemaining,
+          lockoutSecondsRemaining: secondsRemaining,
+          isLoading: false,
+          passwordError: temporarilyLocked
+            ? `Too many failed attempts. Try again in ${secondsRemaining} second${secondsRemaining === 1 ? '' : 's'}.`
+            : `Incorrect password. ${attemptsRemaining} attempt${attemptsRemaining === 1 ? '' : 's'} remaining.`,
+        }));
         const newLockout = await lockoutManager.recordFailure('AUTHENTICATION_FAILED');
         if (!mountedRef.current) {
           return;

@@ -341,7 +341,7 @@ if (import.meta.env.DEV) {
 
 // Handle approve/reject from side panel or popup approval screen
 chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
-  const msg = message as { type?: string; requestId?: string };
+  const msg = message as { type?: string; requestId?: string; overrideRisk?: boolean };
   if (msg.type === 'APPROVE_SIGN_REQUEST' && msg.requestId) {
     const pending = getApproval(msg.requestId);
     if (!pending) {
@@ -355,7 +355,15 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
         : pending.method === ExternalApiMethodName.SIGN_RELAY_PAYLOAD
           ? signRelayPayload
           : signTransaction;
-    void signer(pending.params as never)
+    const signerParams =
+      pending.method === ExternalApiMethodName.SIGN_TRANSACTION
+        ? {
+            ...(pending.params as Record<string, unknown>),
+            origin: pending.origin,
+            overrideRisk: Boolean(msg.overrideRisk),
+          }
+        : pending.params;
+    void signer(signerParams as never)
       .then((result) => {
         resolveRequest(msg.requestId!, result);
         removeApproval(msg.requestId!);

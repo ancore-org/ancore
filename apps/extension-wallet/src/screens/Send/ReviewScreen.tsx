@@ -14,6 +14,11 @@ import {
 } from 'lucide-react';
 import type { ScheduleConfig, TransferTiming } from '@/screens/Send/ScheduleControls';
 import { SimulationPreview, type SimulationState } from './SimulationPreview';
+import {
+  TransactionRiskBanner,
+  type TransactionScanState,
+} from '@/components/TransactionRiskBanner';
+import { sendMessage } from '@/messaging';
 import { formatFeeWithStroops } from '@/utils/formatters';
 
 interface ReviewScreenProps {
@@ -22,6 +27,9 @@ interface ReviewScreenProps {
   schedule?: ScheduleConfig;
   /** Simulation state — when provided, shows the preview panel above the fee summary. */
   simulation?: SimulationState;
+  /** Optional security scan state or XDR to scan before confirming. */
+  scanState?: TransactionScanState;
+  xdr?: string;
   onBack: () => void;
   onConfirm: () => void;
 }
@@ -38,11 +46,17 @@ export function ReviewScreen({
   timing,
   schedule,
   simulation,
+  scanState: scanStateProp,
+  xdr,
   onBack,
   onConfirm,
 }: ReviewScreenProps) {
   const [isConfirmed, setIsConfirmed] = useState(false);
   const [simulationSkipped, setSimulationSkipped] = useState(false);
+  const [scanState, setScanState] = useState<TransactionScanState>(
+    scanStateProp ?? { status: 'idle' }
+  );
+  const [riskAcknowledged, setRiskAcknowledged] = useState(false);
   const [memoRequired, setMemoRequired] = useState(false);
   const [memoCheckFailed, setMemoCheckFailed] = useState(false);
   const [memoCheckAcknowledged, setMemoCheckAcknowledged] = useState(false);
@@ -96,6 +110,39 @@ export function ReviewScreen({
   const simulationBlocksApprove =
     simulation?.status === 'loading' ||
     (simulation?.status === 'error' && !(isDev && simulationSkipped));
+
+  useEffect(() => {
+    if (scanStateProp) {
+      setScanState(scanStateProp);
+      return;
+    }
+    if (!xdr) {
+      return;
+    }
+    let active = true;
+    setScanState({ status: 'loading' });
+    setRiskAcknowledged(false);
+    sendMessage('SCAN_TRANSACTION', { xdr, network: transaction.fee.network })
+      .then((result) => {
+        if (active) {
+          setScanState({ status: 'done', result });
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setScanState({ status: 'idle' });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [scanStateProp, xdr, transaction.fee.network]);
+
+  const scanBlocksApprove =
+    scanState.status === 'loading' ||
+    (scanState.status === 'done' &&
+      (scanState.result.verdict === 'warning' || scanState.result.verdict === 'malicious') &&
+      !riskAcknowledged);
 
   return (
     <Card className="w-full overflow-hidden border-0 bg-background shadow-none">
@@ -298,6 +345,12 @@ export function ReviewScreen({
           </div>
         )}
 
+        <TransactionRiskBanner
+          scanState={scanState}
+          riskAcknowledged={riskAcknowledged}
+          onAcknowledgeChange={setRiskAcknowledged}
+        />
+
         {/* Explicit Confirmation Step */}
         <div
           className={cn(
@@ -353,6 +406,7 @@ export function ReviewScreen({
             disabled={
               !isConfirmed ||
               simulationBlocksApprove ||
+              scanBlocksApprove ||
               memoMissing ||
               memoCheckAckMissing ||
               checkingMemo

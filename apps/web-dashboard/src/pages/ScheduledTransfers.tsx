@@ -5,8 +5,7 @@ import {
   useScheduledTransfers,
   type CreateScheduledTransferForm,
 } from '../hooks/useScheduledTransfers';
-import { useAccountState } from '../hooks/useAccountState';
-import { useWalletConnection } from '../hooks/useWalletConnection';
+import { useActiveAddress } from '../hooks/useActiveAddress';
 import { SCHEDULE_FREQUENCY_OPTIONS } from '../services/scheduler-client';
 import { ExecutionLogPanel } from '../components/ExecutionLogPanel';
 
@@ -28,9 +27,8 @@ export function defaultStartAt(now: number = Date.now()): string {
 }
 
 export function ScheduledTransfersPage() {
-  const { currentAccount } = useAccountState();
-  const wallet = useWalletConnection();
-  const accountAddress = wallet.smartAccountId || currentAccount?.address;
+  const { address } = useActiveAddress();
+  const accountAddress = address || undefined;
 
   const {
     transfers,

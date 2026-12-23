@@ -71,6 +71,14 @@ export const UnlockScreen = ({
           error={state.passwordError}
         />
 
+        {state.lockoutSecondsRemaining > 0 ? (
+          <BiometricLockoutBanner
+            isPermanent={false}
+            secondsRemaining={state.lockoutSecondsRemaining}
+            message="Password unlock is paused until this timer expires."
+          />
+        ) : null}
+
         {state.isBiometricAvailable &&
         !state.lockout.permanentlyLocked &&
         !lockoutManager.isLocked() ? (

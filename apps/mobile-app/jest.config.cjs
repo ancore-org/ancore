@@ -1,17 +1,32 @@
+/* global jest */
+const path = require('path');
+
 /** @type {import('jest').Config} */
-// Scaffold host app: keep a node smoke suite until RN/babel Jest is fully wired.
-// Full component tests live under @ancore/mobile-wallet.
 module.exports = {
-  // `turbo run test` runs every package concurrently, and jest's default
-  // maxWorkers (CPU-count-based) is unaware of that outer concurrency cap —
-  // together they oversubscribe the machine badly enough to blow even
-  // generous test timeouts under real (non-mocked) timing. Capped fixed,
-  // matching apps/web-dashboard's vitest poolOptions fix for the same issue.
+  // `turbo run test` runs every package concurrently; cap workers to avoid
+  // oversubscribing the machine under parallel package test runs.
   maxWorkers: 2,
-  testEnvironment: 'node',
+  // Resolve jest-environment-jsdom from the monorepo workspace so @testing-library/react
+  // can render host App components without duplicating devDependencies.
+  testEnvironment: require.resolve('jest-environment-jsdom', {
+    paths: [__dirname, path.resolve(__dirname, '../mobile-wallet')],
+  }),
+  transform: {
+    '^.+\\.[jt]sx?$': [
+      'babel-jest',
+      {
+        configFile: path.resolve(__dirname, 'babel.config.js'),
+      },
+    ],
+  },
+  transformIgnorePatterns: [
+    'node_modules/(?!(\\.pnpm/((jest-)?react-native|@react-native|@react-navigation|@walletconnect|@reown|@ancore)[^/]*/node_modules/)?((jest-)?react-native|@react-native(-[^/]+)?|@react-navigation|@walletconnect|@reown|@ancore)/)',
+  ],
+  setupFilesAfterEnv: ['<rootDir>/jest.setup.js'],
   moduleNameMapper: {
     '^@ancore/mobile-wallet$': '<rootDir>/../mobile-wallet/src/index.ts',
+    '^@ancore/(.+)$': '<rootDir>/../../packages/$1/src',
   },
-  testMatch: ['**/__tests__/smoke.test.js', '**/__tests__/App.test.tsx'],
-  testPathIgnorePatterns: ['/node_modules/', '/android/', '/ios/'],
+  testMatch: ['**/__tests__/**/*.test.[jt]s?(x)'],
+  testPathIgnorePatterns: ['/node_modules/', '/android/', '/ios/', '/e2e/'],
 };

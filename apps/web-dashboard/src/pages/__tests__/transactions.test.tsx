@@ -5,6 +5,7 @@ import { TransactionsPage } from '../transactions';
 
 const mockUseIndexerActivity = vi.fn();
 const mockUseWalletConnection = vi.fn();
+const mockUseAccountState = vi.fn();
 
 vi.mock('../../hooks/useIndexerActivity', () => ({
   useIndexerActivity: (accountId: string) => mockUseIndexerActivity(accountId),
@@ -12,6 +13,10 @@ vi.mock('../../hooks/useIndexerActivity', () => ({
 
 vi.mock('../../hooks/useWalletConnection', () => ({
   useWalletConnection: () => mockUseWalletConnection(),
+}));
+
+vi.mock('../../hooks/useAccountState', () => ({
+  useAccountState: () => mockUseAccountState(),
 }));
 
 vi.mock('../../components/transactions/TransactionTable', () => ({
@@ -58,7 +63,31 @@ function indexer(overrides: Record<string, unknown> = {}) {
 describe('TransactionsPage indexer state', () => {
   beforeEach(() => {
     mockUseWalletConnection.mockReturnValue({ smartAccountId: ADDRESS });
+    mockUseAccountState.mockReturnValue({
+      accounts: [],
+      currentAccount: null,
+      setCurrentAccount: vi.fn(),
+      loading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
     mockUseIndexerActivity.mockReturnValue(indexer());
+  });
+
+  it('queries the selected account switcher address over the connected wallet (#1937)', () => {
+    const switchedAddress = 'GSWITCHEDTRANSACTIONS999999';
+    mockUseAccountState.mockReturnValue({
+      accounts: [{ address: switchedAddress, balance: 50, status: 'active' }],
+      currentAccount: { address: switchedAddress, balance: 50, status: 'active' },
+      setCurrentAccount: vi.fn(),
+      loading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<TransactionsPage />);
+
+    expect(mockUseIndexerActivity).toHaveBeenCalledWith(switchedAddress);
   });
 
   it('shows an error alert instead of the empty table when the indexer fails', async () => {

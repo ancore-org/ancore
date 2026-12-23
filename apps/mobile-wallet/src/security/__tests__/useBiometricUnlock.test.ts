@@ -59,6 +59,8 @@ function makeTestHook(
 ) {
   const storage = makeInMemoryStorage();
   const lockoutManager = new BiometricLockoutManager(storage);
+
+  const hook = renderHook(() =>
   const onSuccess = jest.fn();
   const rendered = renderHook(() =>
     useBiometricUnlock({
@@ -68,6 +70,7 @@ function makeTestHook(
       onSuccess,
     })
   );
+  return { ...hook, lockoutManager };
   return { ...rendered, lockoutManager, onSuccess };
 }
 
@@ -138,7 +141,7 @@ describe('useBiometricUnlock', () => {
 
   it('unlocks via correct password', async () => {
     const biometric = makeBiometricService(null);
-    const { result } = makeTestHook(biometric, makePasswordService('secret'));
+    const { result, lockoutManager } = makeTestHook(biometric, makePasswordService('secret'));
     await waitFor(() => expect(result.current.state.isLoading).toBe(false));
 
     act(() => {
@@ -146,10 +149,14 @@ describe('useBiometricUnlock', () => {
     });
 
     await act(async () => {
+      await result.current.submitPassword('wrong');
+    });
+    await act(async () => {
       await result.current.submitPassword('secret');
     });
 
     expect(result.current.state.phase).toBe('success');
+    expect(lockoutManager.getState().failedAttempts).toBe(0);
   });
 
   it('shows passwordError on wrong password', async () => {
@@ -169,6 +176,13 @@ describe('useBiometricUnlock', () => {
     expect(result.current.state.attemptsRemaining).toBe(2);
   });
 
+  it('counts password failures and blocks further attempts during timed lockout', async () => {
+    const passwordService = makePasswordService('secret');
+    const { result } = makeTestHook(makeBiometricService(null), passwordService);
+    await waitFor(() => expect(result.current.state.isLoading).toBe(false));
+
+    act(() => result.current.switchToPasswordFallback());
+    for (let attempt = 0; attempt < 3; attempt++) {
   it('locks the password path after max wrong passwords and rejects a correct password until expiry', async () => {
     const biometric = makeBiometricService(null);
     const password = makePasswordService('secret');
@@ -185,6 +199,10 @@ describe('useBiometricUnlock', () => {
       });
     }
 
+    expect(result.current.state.lockoutSecondsRemaining).toBeGreaterThan(0);
+    expect(result.current.state.passwordError).toMatch(/Try again in/);
+    expect(passwordService.authenticate).toHaveBeenCalledTimes(3);
+
     expect(result.current.state.phase).toBe('locked');
     expect(result.current.state.lockoutSecondsRemaining).toBeGreaterThan(0);
     expect(lockoutManager.isLocked()).toBe(true);
@@ -198,6 +216,8 @@ describe('useBiometricUnlock', () => {
       await result.current.submitPassword('secret');
     });
 
+    expect(passwordService.authenticate).toHaveBeenCalledTimes(3);
+    expect(result.current.state.lockoutSecondsRemaining).toBeGreaterThan(0);
     expect(result.current.state.phase).toBe('locked');
     expect(result.current.state.feedbackMessage).toMatch(/Try again in/);
     expect(password.authenticate).toHaveBeenCalledTimes(callsBeforeLockedSubmit);
