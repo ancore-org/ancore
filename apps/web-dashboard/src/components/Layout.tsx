@@ -6,7 +6,7 @@ import { Settings, Rows } from 'lucide-react';
 import { QuickActionBar } from './QuickActionBar';
 import { MobileNav } from './MobileNav';
 import { AccountSelector } from './AccountSelector';
-import { useAccountState } from '../hooks/useAccountState';
+import { useActiveAddress } from '../hooks/useActiveAddress';
 import { env, getStellarNetworkLabel } from '../lib/env';
 
 const NAV_LINKS = [
@@ -31,7 +31,9 @@ const DensityToggle: React.FC = () => {
 };
 
 export const Layout: React.FC = () => {
-  const { accounts, currentAccount, setCurrentAccount, loading } = useAccountState();
+  const {
+    accountState: { accounts, currentAccount, setCurrentAccount, loading },
+  } = useActiveAddress();
 
   return (
     <div className="dashboard-shell">

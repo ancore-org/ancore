@@ -4,9 +4,9 @@ import { AccountSummary } from '../components/AccountSummary';
 import { TransactionList } from '../components/TransactionList';
 import { AccountOverviewGrid } from '../widgets/AccountOverviewGrid';
 import { useAccountData } from '../hooks/useAccountData';
-import { useAccountState } from '../hooks/useAccountState';
+import { useActiveAddress } from '../hooks/useActiveAddress';
 import { useIndexerActivity } from '../hooks/useIndexerActivity';
-import { useWalletConnection } from '../hooks/useWalletConnection';
+import type { useWalletConnection } from '../hooks/useWalletConnection';
 import { DashboardPageSkeleton } from '../components/LoadingSkeletons';
 import {
   AccountNotFoundError,
@@ -85,18 +85,9 @@ const ConnectWalletPrompt: React.FC<{
 );
 
 export const Dashboard: React.FC = () => {
-  // The address every data source on this page keys off. Sourced from the
-  // connected wallet, falling back to the account the user selected in the
-  // dashboard's own account switcher — the same resolution order
-  // ScheduledTransfersPage uses, so the two pages never show different
-  // accounts at the same time.
-  //
-  // This replaced a hardcoded 'GABC...XYZ' constant, which is not even a
-  // well-formed 56-character StrKey, so the dashboard's three data sources
-  // were all querying an address that cannot exist.
-  const wallet = useWalletConnection();
-  const { currentAccount } = useAccountState();
-  const address = wallet.smartAccountId ?? currentAccount?.address ?? '';
+  // Unified active account resolution (#1937): header switcher wins over the
+  // connected wallet so switching accounts updates every page consistently.
+  const { address, wallet } = useActiveAddress();
 
   // All three hooks no-op on an empty address rather than issuing a request,
   // so they are safe to call unconditionally — which they must be, since

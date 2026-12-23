@@ -6,7 +6,7 @@ import { StatementExportModal } from '../features/statements/StatementExportModa
 import { PaymentDetail } from '../features/payments';
 import { mapMerchantMetadata } from '../components/merchant/merchant-metadata';
 import type { Transaction as TableTransaction } from '../components/transactions/transaction-types';
-import { useWalletConnection } from '../hooks/useWalletConnection';
+import { useActiveAddress } from '../hooks/useActiveAddress';
 import { useIndexerActivity } from '../hooks/useIndexerActivity';
 
 function mapIndexerToTable(tx: any): TableTransaction {
@@ -28,7 +28,7 @@ function mapIndexerToTable(tx: any): TableTransaction {
 
 export function TransactionsPage() {
   const [isStatementExportOpen, setIsStatementExportOpen] = useState(false);
-  const { smartAccountId } = useWalletConnection();
+  const { address } = useActiveAddress();
 
   const {
     items: indexerItems,
@@ -37,7 +37,7 @@ export function TransactionsPage() {
     hasMore,
     loadMore,
     refetch,
-  } = useIndexerActivity(smartAccountId ?? '');
+  } = useIndexerActivity(address);
 
   const transactions: TableTransaction[] = useMemo(
     () => indexerItems.map((t) => mapIndexerToTable(t)),
@@ -112,7 +112,7 @@ export function TransactionsPage() {
         ) : null}
       </div>
       <StatementExportModal
-        accountId={smartAccountId ?? ''}
+        accountId={address}
         isOpen={isStatementExportOpen}
         onClose={() => setIsStatementExportOpen(false)}
       />

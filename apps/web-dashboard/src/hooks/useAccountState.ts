@@ -4,6 +4,15 @@ import { useWalletConnection } from './useWalletConnection';
 
 const STORAGE_KEY = 'ancore-dashboard-selected-account';
 
+type AccountChangeListener = (account: AccountData | null) => void;
+const accountChangeListeners = new Set<AccountChangeListener>();
+
+function notifyAccountChange(account: AccountData | null): void {
+  for (const listener of accountChangeListeners) {
+    listener(account);
+  }
+}
+
 interface AccountOverviewResponse {
   balance: number;
   nonce: number;
@@ -115,9 +124,20 @@ export function useAccountState(): UseAccountStateReturn {
     (account: AccountData) => {
       setCurrentAccountState(account);
       saveAccount(account);
+      notifyAccountChange(account);
     },
     [saveAccount]
   );
+
+  useEffect(() => {
+    const onExternalChange: AccountChangeListener = (nextAccount) => {
+      setCurrentAccountState(nextAccount);
+    };
+    accountChangeListeners.add(onExternalChange);
+    return () => {
+      accountChangeListeners.delete(onExternalChange);
+    };
+  }, []);
 
   const refetch = useCallback(() => {
     fetchAccounts();
