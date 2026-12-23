@@ -200,6 +200,7 @@ mod tests {
 
     fn make_raw(ledger_seq: u32) -> RawEvent {
         RawEvent {
+            event_id: String::new(),
             ledger_seq,
             ledger_close_time: Utc::now(),
             tx_hash: format!("{:0>64}", ledger_seq),
@@ -331,6 +332,7 @@ mod tests {
 
         fn backfill_raw_event(tag: &str, ledger_seq: u32) -> RawEvent {
             RawEvent {
+                event_id: String::new(),
                 ledger_seq,
                 ledger_close_time: Utc::now(),
                 tx_hash: format!("{:0>64}", tag),
