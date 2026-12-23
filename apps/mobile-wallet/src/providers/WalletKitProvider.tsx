@@ -106,7 +106,8 @@ export const WalletKitProvider: React.FC<WalletKitProviderProps> = ({
   const [pendingSignAuthEntry, setPendingSignAuthEntry] = useState<SignAuthEntryRequest | null>(
     null
   );
-  const [pendingSignXdr, setPendingSignXdr] = useState<SignXdrRequest | null>(null);
+  const [pendingSignXdrQueue, setPendingSignXdrQueue] = useState<SignXdrRequest[]>([]);
+  const pendingSignXdr = pendingSignXdrQueue[0] ?? null;
   const [signXdrStatus, setSignXdrStatus] = useState<'pending' | 'success'>('pending');
   const [parsedAuthEntry, setParsedAuthEntry] = useState<ParsedAuthEntry | null>(null);
   const [devMockSessions, setDevMockSessions] = useState<Record<string, SessionTypes.Struct>>({});
@@ -337,8 +338,7 @@ export const WalletKitProvider: React.FC<WalletKitProviderProps> = ({
             params: params as SignXdrRequest['params'],
             session: event.session ?? getAllSessions()[event.topic],
           });
-          setSignXdrStatus('pending');
-          setPendingSignXdr(request);
+          setPendingSignXdrQueue((current) => [...current, request]);
         } catch (error) {
           if (!walletKit) return;
           const message = error instanceof Error ? error.message : 'Invalid sign XDR request';
@@ -584,6 +584,12 @@ export const WalletKitProvider: React.FC<WalletKitProviderProps> = ({
     }
   };
 
+  const finishPendingSignXdr = (request: SignXdrRequest) => {
+    setPendingSignXdrQueue((current) =>
+      current.filter((pending) => pending.id !== request.id || pending.topic !== request.topic)
+    );
+  };
+
   const handleSignXdrApprove = async () => {
     if (!pendingSignXdr || !walletKit) return;
 
@@ -597,7 +603,7 @@ export const WalletKitProvider: React.FC<WalletKitProviderProps> = ({
           error: { code: 4100, message: 'Session not found' },
         },
       });
-      setPendingSignXdr(null);
+      finishPendingSignXdr(pendingSignXdr);
       return;
     }
 
@@ -620,7 +626,7 @@ export const WalletKitProvider: React.FC<WalletKitProviderProps> = ({
 
       setSignXdrStatus('success');
       setTimeout(() => {
-        setPendingSignXdr(null);
+        finishPendingSignXdr(pendingSignXdr);
         setSignXdrStatus('pending');
       }, 1500);
     } catch (error) {
@@ -633,7 +639,8 @@ export const WalletKitProvider: React.FC<WalletKitProviderProps> = ({
           error: { code: 4001, message },
         },
       });
-      setPendingSignXdr(null);
+      finishPendingSignXdr(pendingSignXdr);
+      setSignXdrStatus('pending');
     }
   };
 
@@ -648,7 +655,7 @@ export const WalletKitProvider: React.FC<WalletKitProviderProps> = ({
         error: { code: 4001, message: 'User rejected the request' },
       },
     });
-    setPendingSignXdr(null);
+    finishPendingSignXdr(pendingSignXdr);
     setSignXdrStatus('pending');
   };
 

@@ -130,6 +130,7 @@ describe('BiometricLockoutManager', () => {
 
       expect(mgr.isLocked()).toBe(true);
       expect(mgr.getState().lockedUntil).toBeGreaterThan(Date.now());
+      expect(mgr.isTemporarilyLocked()).toBe(true);
     });
 
     it('does NOT count USER_CANCEL as a failure', async () => {
@@ -139,6 +140,7 @@ describe('BiometricLockoutManager', () => {
       await mgr.recordFailure('USER_CANCEL');
       expect(mgr.getState().failedAttempts).toBe(0);
       expect(mgr.isLocked()).toBe(false);
+      expect(mgr.isTemporarilyLocked()).toBe(false);
     });
 
     it('sets permanent lockout on LOCKOUT_PERMANENT', async () => {
@@ -190,6 +192,20 @@ describe('BiometricLockoutManager', () => {
         await mgr.recordFailure('AUTHENTICATION_FAILED');
       }
       expect(mgr.remainingLockoutMs()).toBeGreaterThan(0);
+    });
+
+    it('starts a fresh attempt count after an expired timed lockout', async () => {
+      const mgr = makeManager();
+      await mgr.initialize();
+      for (let i = 0; i < BIOMETRIC_MAX_ATTEMPTS; i++) {
+        await mgr.recordFailure('AUTHENTICATION_FAILED');
+      }
+
+      jest.advanceTimersByTime(LOCKOUT_DURATION_MS + 1);
+      await mgr.recordFailure('AUTHENTICATION_FAILED');
+
+      expect(mgr.isTemporarilyLocked()).toBe(false);
+      expect(mgr.getState().failedAttempts).toBe(1);
     });
   });
 

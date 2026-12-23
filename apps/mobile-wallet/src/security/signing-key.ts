@@ -33,6 +33,7 @@ async function loadVaultKeyMaterial(): Promise<string | null> {
 
 /**
  * Resolve the active signing keypair from the unlocked vault.
+ * AccountPersistence decrypts the vault-encrypted `vault_accounts` record.
  * Onboarded accounts live in `vault_accounts`, decrypted by SecureStorageManager
  * with the vault key; legacy vaults keep the mnemonic in `account.privateKey`.
  */
@@ -42,6 +43,15 @@ export async function getSigningKeypair(): Promise<Keypair> {
   if (!manager.isUnlocked) {
     throw new Error('Wallet is locked');
   }
+
+  const account = await createAccountPersistence(manager).loadAccount('primary');
+  const legacyAccount = account ? null : ((await manager.getAccount()) as VaultAccountData | null);
+  const keyMaterialValue = account?.secret.keyMaterial ?? legacyAccount?.privateKey;
+  if (!keyMaterialValue) {
+    throw new Error('No account found in vault');
+  }
+
+  const keyMaterial = keyMaterialValue.trim();
 
   const storedKeyMaterial = await loadVaultKeyMaterial();
   const keyMaterial = storedKeyMaterial?.trim();
@@ -57,5 +67,10 @@ export async function getSigningKeypair(): Promise<Keypair> {
     throw new Error('Invalid key material in vault');
   }
 
-  return deriveKeypairFromMnemonic(keyMaterial, 0);
+  const storedIndex = account?.secret.accountPayload.accountIndex;
+  const accountIndex =
+    typeof storedIndex === 'number' && Number.isSafeInteger(storedIndex) && storedIndex >= 0
+      ? storedIndex
+      : 0;
+  return deriveKeypairFromMnemonic(keyMaterial, accountIndex);
 }
