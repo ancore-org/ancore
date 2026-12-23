@@ -4,6 +4,7 @@ import { isBackgroundSessionUnlockedAsync } from '../session-state';
 import { getSigningKeypair } from '../signing-key';
 import { getSettingsState } from '@/stores/settings';
 import { NETWORK_PASSPHRASES, type StellarNetwork } from '@ancore/wallet-shared';
+import { scanTransaction } from '@/security/transaction-scanner';
 
 const HARDWARE_STORE_KEY = 'ancore_hardware_wallet';
 
@@ -35,11 +36,12 @@ async function isHardwareSignerPreferred(): Promise<boolean> {
 export interface SignTransactionInput {
   xdr: string;
   networkPassphrase?: string;
+  overrideRisk?: boolean;
+  origin?: string;
 }
 
 export type SignTransactionOutput =
-  | { signedXdr: string }
-  | { requiresHardware: true; xdr: string; networkPassphrase: string };
+  { signedXdr: string } | { requiresHardware: true; xdr: string; networkPassphrase: string };
 
 /**
  * Validate and sign a transaction XDR with the account owner's real keypair.
@@ -52,18 +54,34 @@ export type SignTransactionOutput =
 export async function signTransaction({
   xdr,
   networkPassphrase,
+  overrideRisk = false,
+  origin,
 }: SignTransactionInput): Promise<SignTransactionOutput> {
   if (!(await isBackgroundSessionUnlockedAsync())) {
     throw new Error('Wallet is locked');
   }
 
   const { network } = getSettingsState();
-  const activePassphrase = NETWORK_PASSPHRASES[network as StellarNetwork];
+  const activeNetwork = (network || 'testnet') as StellarNetwork;
+  const activePassphrase = NETWORK_PASSPHRASES[activeNetwork];
   const defaultPassphrase = NETWORK_PASSPHRASES.testnet;
 
   const expectedPassphrase = networkPassphrase ?? defaultPassphrase;
   if (activePassphrase && expectedPassphrase !== activePassphrase) {
     throw new Error('Network passphrase mismatch');
+  }
+
+  const kp = await getSigningKeypair();
+  const scanResult = await scanTransaction({
+    xdr,
+    network: activeNetwork,
+    accountAddress: kp.publicKey(),
+    origin,
+  });
+
+  if (scanResult.verdict === 'malicious' && !overrideRisk) {
+    const detail = scanResult.reasons[0] ?? scanResult.summary;
+    throw new Error(`Transaction blocked by security scanner: ${detail}`);
   }
 
   // Never export the software seed when Ledger is the preferred signer.
@@ -76,7 +94,6 @@ export async function signTransaction({
     };
   }
 
-  const kp = await getSigningKeypair();
   const tx = TransactionBuilder.fromXDR(xdr, expectedPassphrase);
 
   // AA path: When tx targets smart account execute contract invocation envelope,
