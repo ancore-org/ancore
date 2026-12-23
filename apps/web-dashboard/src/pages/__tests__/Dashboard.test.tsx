@@ -159,6 +159,23 @@ describe('Dashboard', () => {
     expect(mockUseIndexerActivity).toHaveBeenCalledWith(CONNECTED_ADDRESS);
   });
 
+  it('queries all three data sources with the header switcher account even when a wallet is connected (#1937)', () => {
+    mockUseAccountState.mockReturnValue({
+      accounts: [{ address: SELECTED_ADDRESS, balance: 250, status: 'active' }],
+      currentAccount: { address: SELECTED_ADDRESS, balance: 250, status: 'active' },
+      setCurrentAccount: vi.fn(),
+      loading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<Dashboard />);
+
+    expect(mockUseAccountData).toHaveBeenCalledWith(SELECTED_ADDRESS);
+    expect(mockUseAccountOverview).toHaveBeenCalledWith(SELECTED_ADDRESS);
+    expect(mockUseIndexerActivity).toHaveBeenCalledWith(SELECTED_ADDRESS);
+  });
+
   it('never queries a placeholder address', () => {
     render(<Dashboard />);
 
