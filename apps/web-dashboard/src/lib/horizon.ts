@@ -61,6 +61,22 @@ export async function fetchAccountBalance(publicKey: string): Promise<number> {
  * @returns The full account data from Horizon
  * @throws Error if the account is not found or network request fails
  */
+/**
+ * True only when a 404 carries Horizon's own "not found" problem document. A
+ * proxy, a wrong base URL or a network layer can also return 404 (#1939).
+ */
+async function isHorizonNotFound(res: Response): Promise<boolean> {
+  try {
+    const body = (await res.clone().json()) as { status?: unknown; title?: unknown; type?: unknown };
+    return (
+      body.status === 404 &&
+      (body.title === 'Resource Missing' || (typeof body.type === 'string' && body.type.endsWith('/not_found')))
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Thrown only for a real Horizon 404 on an account lookup (#1939). */
 export class AccountNotFoundError extends Error {
   constructor(publicKey: string) {
@@ -74,7 +90,7 @@ export async function fetchAccountData(publicKey: string): Promise<HorizonAccoun
 
   const res = await fetch(url);
   if (!res.ok) {
-    if (res.status === 404) {
+    if (res.status === 404 && (await isHorizonNotFound(res))) {
       throw new AccountNotFoundError(publicKey);
     }
     throw new Error(`Horizon error: ${res.status} ${res.statusText}`);
