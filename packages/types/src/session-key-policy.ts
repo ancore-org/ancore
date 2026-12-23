@@ -4,6 +4,12 @@
 
 import { z } from 'zod';
 
+/** Minimum valid session key permission bitmask (at least one permission bit set). */
+export const MIN_SESSION_KEY_PERMISSION = 1;
+
+/** Maximum valid 4-bit session key permission bitmask (`0b1111` = 15). */
+export const MAX_SESSION_KEY_PERMISSION = 15;
+
 /**
  * Zod schema for SessionKeyPolicy runtime validation.
  * - expiresAt must be a positive integer in the future (Unix timestamp in ms)
