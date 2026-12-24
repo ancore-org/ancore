@@ -4,9 +4,11 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
 } from 'react';
+import { configureInvoiceService } from '../services/invoice-service';
 
 export const DASHBOARD_SESSION_STORAGE_KEY = 'ancore_dashboard_session';
 
@@ -98,6 +100,18 @@ export function DashboardAuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('bootstrapping');
   const [isBootstrapped, setIsBootstrapped] = useState(false);
   const [refreshQueued, setRefreshQueued] = useState(false);
+
+  useLayoutEffect(() => {
+    configureInvoiceService({
+      getAuthToken: () => {
+        const currentSession = readDashboardSession();
+        if (!currentSession?.accessToken) {
+          throw new AuthRequiredError();
+        }
+        return currentSession.accessToken;
+      },
+    });
+  }, []);
 
   useEffect(() => {
     const restoredSession = readDashboardSession();

@@ -51,8 +51,8 @@ describe('useAccountData', () => {
       status: 'active',
       lastActivity: new Date('2026-04-24T10:00:00Z'),
     });
-    expect(result.current.transactions).toEqual([]);
     expect(result.current.error).toBeNull();
+    expect(result.current).not.toHaveProperty('transactions');
   });
 
   it('handles unfunded/404 account gracefully', async () => {
@@ -73,7 +73,6 @@ describe('useAccountData', () => {
       status: 'unfunded',
       lastActivity: expect.any(Date),
     });
-    expect(result.current.transactions).toEqual([]);
     expect(result.current.error).toBeNull();
   });
 

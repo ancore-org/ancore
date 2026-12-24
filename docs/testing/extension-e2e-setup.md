@@ -1,11 +1,11 @@
 # Extension e2e test setup
 
-Playwright tests that run against the real built extension artifact.
+Playwright tests covering the extension wallet UI, dApp bridge, lock/unlock flows, and optional nightly testnet checks.
 
 ## Prerequisites
 
 | Requirement | Version |
-|---|---|
+| --- | --- |
 | Node.js | 20+ |
 | pnpm | 9+ |
 | Chromium (via Playwright) | installed by setup step below |
@@ -23,64 +23,64 @@ pnpm exec playwright install chromium --with-deps
 
 ## Environment variables
 
-No secrets are needed for the smoke tests. For nightly runs against a real
-testnet, set the following in your shell or CI secrets:
+No secrets are required for PR smoke tests. For nightly runs against Stellar testnet, configure the following in your shell or GitHub Actions secrets/vars:
 
 | Variable | Purpose | Default |
-|---|---|---|
-| `E2E_TESTNET_RPC` | Stellar testnet RPC URL | Friendbot default |
-| `E2E_HORIZON_URL` | Horizon URL (mocked in unit send tests) | `https://horizon-testnet.stellar.org` |
+| --- | --- | --- |
+| `E2E_NETWORK` | Target network mode (`mock` or `testnet`) | `mock` |
+| `E2E_TESTNET_RPC` | Stellar Soroban testnet RPC URL | `https://soroban-testnet.stellar.org` |
+| `E2E_HORIZON_URL` | Horizon testnet URL | `https://horizon-testnet.stellar.org` |
+| `E2E_FRIENDBOT_URL` | Friendbot funding URL for nightly accounts | `https://friendbot.stellar.org` |
+| `E2E_MNEMONIC_ALPHA` | Optional override for primary BIP39 test mnemonic | Built-in testnet-only mnemonic |
+| `E2E_MNEMONIC_BRAVO` | Optional override for counterparty mnemonic | Built-in testnet-only mnemonic |
+| `E2E_MNEMONIC_CHARLIE` | Optional override for allowlist mnemonic | Built-in testnet-only mnemonic |
+| `E2E_PASSWORD` | Password used for e2e vault fixtures | `TestPassword123!` |
 
 ## Running the tests
 
 ```bash
-# From apps/extension-wallet/
+# Full local suite
+pnpm --filter @ancore/extension-wallet test:e2e
 
-# Smoke only (< 60 s — same as CI on PRs)
-pnpm exec playwright test tests/e2e/lock-unlock.spec.ts
+# PR smoke suite (< 60 s)
+pnpm --filter @ancore/extension-wallet test:e2e:smoke --project=chromium
 
-# Full suite (includes skipped specs once dependent issues ship)
-pnpm exec playwright test
+# Nightly testnet suite (uses chromium-extension project)
+E2E_NETWORK=testnet pnpm --filter @ancore/extension-wallet test:e2e:nightly
 
 # Interactive UI mode
-pnpm exec playwright test --ui
-
-# Headed (watch the browser)
-pnpm exec playwright test --headed
+pnpm --filter @ancore/extension-wallet test:e2e:ui
 ```
 
-## Test mnemonics
+## Vault fixtures and demo address policy
 
-Three dedicated recovery phrases are defined in
-`tests/fixtures/test-mnemonics.ts`. They are safe to commit — they control
-only testnet accounts funded via Friendbot and contain no real assets.
+- `tests/fixtures/vault.ts` provides `createVaultFixture()`, which initializes and unlocks a real `SecureStorageManager` instance using deterministic BIP39 mnemonics from `tests/fixtures/test-mnemonics.ts` (overridable via `E2E_*` env vars).
+- `tests/fixtures/vault.ts` also exports `findForbiddenDemoReferences()`, and `tests/e2e/dapp-bridge.spec.ts` asserts that `DEMO_ACCOUNT_ADDRESS` never appears in `tests/e2e/` or `tests/fixtures/`.
+- **Never use test mnemonics on mainnet.**
 
-| Key | Used by |
-|---|---|
-| `ALPHA` | Onboarding and lock/unlock flows (primary test wallet) |
-| `BRAVO` | Send flow counterparty (destination address) |
-| `CHARLIE` | Allowlist / grant-access flows |
+## Spec matrix
 
-**Never use these phrases on mainnet.**
+| Spec file | Coverage |
+| --- | --- |
+| `smoke.spec.ts` | Release-candidate smoke checks (`@smoke`) |
+| `onboarding.spec.ts` | Fresh redirect, create/import wallet, mismatched mnemonic challenge |
+| `lock-unlock.spec.ts` | Locked redirect, unlock/wrong password, lock shortcut, popup smoke |
+| `send.spec.ts` | Send flow, invalid address, insufficient balance |
+| `grant-access.spec.ts` | dApp `requestAccess` approve/reject message bridge |
+| `dapp-bridge.spec.ts` | Approval bridge, malformed `postMessage` guard, lock/unlock clock freeze, session keys, `@nightly` testnet config, no `DEMO_ACCOUNT_ADDRESS` assertion |
+| `session-keys.spec.ts` | Session key list, empty state, add button, auth guard |
+| `transactions.spec.ts` | Home/send/receive/history navigation and rendering |
+| `visual.spec.ts` | Visual baseline checks |
 
-## Spec dependency map
+## Flaky test quarantine
 
-| Spec file | Status | Unblocks after |
-|---|---|---|
-| `lock-unlock.spec.ts` | ✅ smoke test passing | — |
-| `lock-unlock.spec.ts` (full flow) | ⏭ skipped | #764 |
-| `onboarding.spec.ts` | ⏭ skipped | #764 + #768 |
-| `send.spec.ts` | ⏭ skipped | #764 |
-| `grant-access.spec.ts` | ⏭ skipped | #764 + #768 |
-
-When a blocking issue merges, remove the `test.skip(...)` wrapper and fill in
-any remaining `// TODO` comments in that spec.
+Flaky specs must only be quarantined in `.github/flaky-test-quarantine.json` with an explicit owner and within the repository's `maxQuarantineDays` limit (30 days).
 
 ## CI jobs
 
 | Job | Trigger | Timeout |
-|---|---|---|
+| --- | --- | --- |
 | `smoke` | Every PR touching `apps/extension-wallet/**` | 3 min |
-| `full` | Nightly at 02:00 UTC on `main` | 15 min |
+| `full` | Nightly at 02:00 UTC on `main` (runs `test:e2e:nightly`) | 15 min |
 
 Traces and Playwright reports are uploaded as artifacts on failure.

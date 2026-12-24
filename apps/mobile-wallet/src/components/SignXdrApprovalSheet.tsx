@@ -4,8 +4,8 @@ import type { SessionTypes } from '@walletconnect/types';
 export interface SignXdrRequest {
   id: number;
   topic: string;
-  method: 'stellar_signXDR' | 'stellar_signAndSubmitXDR';
-  params: { xdr?: string; description?: string };
+  method: 'stellar_signXDR' | 'stellar_signAndSubmitXDR' | 'stellar_signMessage';
+  params: { xdr?: string; description?: string; message?: string };
   session: SessionTypes.Struct;
 }
 
@@ -23,20 +23,27 @@ export const SignXdrApprovalSheet: React.FC<SignXdrApprovalSheetProps> = ({
   onReject,
 }) => {
   const dappName = request.session.peer?.metadata?.name ?? 'Unknown dApp';
-  const description = request.params.description ?? 'Review this transaction before signing.';
+  const isMessage = request.method === 'stellar_signMessage';
+  const description = isMessage
+    ? request.params.message
+    : request.params.description ?? 'Review this transaction before signing.';
 
   if (status === 'success') {
     return (
       <div className="sign-xdr-sheet" data-testid="sign-xdr-sheet">
-        <h2>Transaction Signed</h2>
-        <p>The transaction was signed successfully.</p>
+        <h2>{isMessage ? 'Message Signed' : 'Transaction Signed'}</h2>
+        <p>
+          {isMessage
+            ? 'The message was signed successfully.'
+            : 'The transaction was signed successfully.'}
+        </p>
       </div>
     );
   }
 
   return (
     <div className="sign-xdr-sheet" data-testid="sign-xdr-sheet">
-      <h2>Approve Transaction</h2>
+      <h2>{isMessage ? 'Approve Message Signature' : 'Approve Transaction'}</h2>
       <p className="dapp-name">{dappName}</p>
       <p>{description}</p>
       <div className="action-buttons">
@@ -73,14 +80,22 @@ export function parseSignXdrRequest(event: Record<string, unknown>): SignXdrRequ
   const topic = rawTopic.trim();
   const params = (event.params as SignXdrRequest['params'] | undefined) ?? {};
   const method = (event as { method?: string }).method;
-  const requestMethod =
-    method === 'stellar_signAndSubmitXDR' ? 'stellar_signAndSubmitXDR' : 'stellar_signXDR';
+  if (
+    method !== 'stellar_signXDR' &&
+    method !== 'stellar_signAndSubmitXDR' &&
+    method !== 'stellar_signMessage'
+  ) {
+    throw new Error('Unsupported signing request method');
+  }
+  if (method === 'stellar_signMessage' && typeof params.message !== 'string') {
+    throw new Error('Missing message parameter');
+  }
   const session = (event.session ?? {}) as SessionTypes.Struct;
 
   return {
     id,
     topic,
-    method: requestMethod,
+    method,
     params,
     session,
   };

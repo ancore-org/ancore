@@ -12,6 +12,7 @@ import { registerHealthHandlers } from './health';
 import { registerLockUnlockHandlers } from './lock-unlock';
 import { registerWalletStateHandlers } from './wallet-state';
 import { registerSignTransactionHandlers } from './sign-transaction';
+import { registerScanTransactionHandlers } from './scan-transaction';
 import { registerSignAuthEntryHandlers } from './sign-auth-entry';
 import { registerSignMessageHandlers } from './sign-message';
 import { registerSignRelayPayloadHandlers } from './sign-relay-payload';
@@ -21,6 +22,7 @@ export function registerInternalHandlers(): void {
   registerLockUnlockHandlers();
   registerHealthHandlers();
   registerSignTransactionHandlers();
+  registerScanTransactionHandlers();
   registerSignAuthEntryHandlers();
   registerSignMessageHandlers();
   registerSignRelayPayloadHandlers();

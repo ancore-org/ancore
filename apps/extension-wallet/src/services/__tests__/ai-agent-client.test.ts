@@ -35,6 +35,24 @@ describe('createAiAgentClient', () => {
     expect(result).toEqual(responseBody);
   });
 
+  it('never sends an x-api-key header with the draft request', async () => {
+    const fetcher = fakeFetch({
+      status: 'draft',
+      requiresConfirmation: true,
+      summary: 'Drafted payment intent',
+      intent: { type: 'payment', destination: 'GDEST', amount: '10', asset: 'XLM' },
+      risk: { level: 'low', reasons: [] },
+    });
+    const client = createAiAgentClient({ endpoint: 'http://localhost:3001', fetcher });
+
+    await client.draftIntent({ prompt: 'x', accountId: 'GACC' });
+
+    const init = (fetcher as unknown as { mock: { calls: [string, RequestInit][] } }).mock
+      .calls[0][1];
+    expect(init.headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(init.headers).not.toHaveProperty('x-api-key');
+  });
+
   it('strips a trailing slash from the endpoint', async () => {
     const fetcher = fakeFetch({
       status: 'draft',

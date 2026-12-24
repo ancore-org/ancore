@@ -58,8 +58,14 @@ impl EventSink for PostgresEventSink {
                 "data": event.raw.data,
             });
 
+            let mut transaction = self
+                .pool
+                .begin()
+                .await
+                .map_err(|e| anyhow::anyhow!("begin event transaction: {e}"))?;
+
             insert_contract_event(
-                &self.pool,
+                &mut *transaction,
                 &InsertContractEvent {
                     contract_address: event.contract_id.clone(),
                     account_id: event.account_id.clone(),
@@ -74,7 +80,7 @@ impl EventSink for PostgresEventSink {
             .map_err(|e| anyhow::anyhow!("insert_contract_event: {e}"))?;
 
             let insert_result = insert_activity(
-                &self.pool,
+                &mut *transaction,
                 &InsertActivity {
                     account_id: event.account_id.clone(),
                     activity_type: event.kind.to_string(),
@@ -102,6 +108,11 @@ impl EventSink for PostgresEventSink {
                     "account_activity row already existed (idempotent replay)"
                 );
             }
+
+            transaction
+                .commit()
+                .await
+                .map_err(|e| anyhow::anyhow!("commit event transaction: {e}"))?;
         }
         Ok(())
     }
@@ -224,5 +235,25 @@ mod tests {
             contract_event_count, 1,
             "replay must not create a duplicate row"
         );
+    }
+
+    #[tokio::test]
+    #[ignore] // Requires test database
+    async fn persist_rolls_back_contract_event_when_activity_insert_fails() {
+        let pool = setup_test_db().await;
+        let tx_hash = format!("{:0>64}", "sinktest-rollback");
+        let mut event = make_event(&tx_hash, 900_003);
+        event.amount = Some("not-a-number".into());
+
+        let mut sink = PostgresEventSink::new(pool.clone());
+        assert!(sink.persist(&[event]).await.is_err());
+
+        let contract_event_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM contract_events WHERE tx_hash = $1")
+                .bind(&tx_hash)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(contract_event_count, 0, "failed event must roll back both writes");
     }
 }
