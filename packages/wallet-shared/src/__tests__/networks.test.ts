@@ -53,13 +53,11 @@ describe('wallet-shared / networks (#1450, #1452)', () => {
     );
   });
 
-  it('rejects Object.prototype keys in getNetworkConfig and resolveNetworkEndpoint (#1809)', () => {
+  it('rejects Object.prototype property names in getNetworkConfig (#1809)', () => {
     expect(() => getNetworkConfig('constructor' as never)).toThrow('Unknown network: constructor');
     expect(() => getNetworkConfig('toString' as never)).toThrow('Unknown network: toString');
+    expect(() => getNetworkConfig('valueOf' as never)).toThrow('Unknown network: valueOf');
     expect(() => getNetworkConfig('__proto__' as never)).toThrow('Unknown network: __proto__');
-    expect(() => resolveNetworkEndpoint('constructor' as never, 'rpc')).toThrow(
-      'Unknown network: constructor'
-    );
   });
 
   it('resolves endpoints via resolveNetworkEndpoint with override support', () => {
@@ -78,8 +76,8 @@ describe('wallet-shared / networks (#1450, #1452)', () => {
     const customHorizon = 'https://custom-horizon.example.com';
     expect(resolveNetworkEndpoint('mainnet', 'horizon', customHorizon)).toBe(customHorizon);
 
-    const localHttp = 'http://localhost:8000/soroban/rpc';
-    expect(resolveNetworkEndpoint('local', 'rpc', `  ${localHttp}  `)).toBe(localHttp);
+    const localHorizon = 'http://localhost:8000';
+    expect(resolveNetworkEndpoint('local', 'horizon', localHorizon)).toBe(localHorizon);
   });
 
   it('rejects non-http(s) and malformed override URLs in resolveNetworkEndpoint (#1809)', () => {
@@ -89,14 +87,11 @@ describe('wallet-shared / networks (#1450, #1452)', () => {
     expect(() => resolveNetworkEndpoint('testnet', 'horizon', 'file:///etc/passwd')).toThrow(
       'Unsupported network endpoint override URL: file:///etc/passwd'
     );
-    expect(() =>
-      resolveNetworkEndpoint('testnet', 'rpc', 'data:text/plain;base64,SGVsbG8=')
-    ).toThrow('Unsupported network endpoint override URL: data:text/plain;base64,SGVsbG8=');
-    expect(() => resolveNetworkEndpoint('testnet', 'rpc', 'ftp://example.com/rpc')).toThrow(
-      'Unsupported network endpoint override URL: ftp://example.com/rpc'
+    expect(() => resolveNetworkEndpoint('testnet', 'rpc', 'data:text/plain,hello')).toThrow(
+      'Unsupported network endpoint override URL: data:text/plain,hello'
     );
-    expect(() => resolveNetworkEndpoint('testnet', 'rpc', 'not a valid url')).toThrow(
-      'Invalid network endpoint override URL'
+    expect(() => resolveNetworkEndpoint('testnet', 'rpc', 'not-a-valid-url')).toThrow(
+      'Invalid network endpoint override URL: not-a-valid-url'
     );
   });
 

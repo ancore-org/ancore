@@ -6,6 +6,8 @@ import {
   deriveKey,
   encrypt,
   decrypt,
+  ENCRYPTION_PAYLOAD_VERSION_V1,
+  ENCRYPTION_PAYLOAD_VERSION_V2,
   PBKDF2_ITERATIONS_V1,
   PBKDF2_ITERATIONS_V2,
   type EncryptedPayload,
@@ -49,14 +51,15 @@ describe('encryption-primitives', () => {
   });
 
   describe('encrypt/decrypt round-trip', () => {
-    it('should encrypt and decrypt plaintext correctly with v2 metadata', async () => {
+    it('should encrypt and decrypt plaintext correctly', async () => {
       const plaintext = 'Hello, World!';
       const password = 'my-secure-password';
 
       const encrypted = await encrypt(plaintext, password);
 
-      expect(encrypted.version).toBe(2);
-      expect(encrypted.iterations).toBe(PBKDF2_ITERATIONS_V2);
+      expect(encrypted).toHaveProperty('version', ENCRYPTION_PAYLOAD_VERSION_V2);
+      expect(encrypted).toHaveProperty('iterations', PBKDF2_ITERATIONS_V2);
+      expect(encrypted.iterations).toBeGreaterThanOrEqual(600000);
       expect(encrypted).toHaveProperty('salt');
       expect(encrypted).toHaveProperty('iv');
       expect(encrypted).toHaveProperty('ciphertext');
@@ -66,12 +69,11 @@ describe('encryption-primitives', () => {
       expect(decrypted).toBe(plaintext);
     });
 
-    it('should decrypt legacy unversioned v1 payloads encrypted with 100,000 iterations (#1804)', async () => {
-      const plaintext = 'Legacy secret payload';
+    it('decrypts legacy v1 payloads without version or iterations fields (#1804)', async () => {
+      const plaintext = 'legacy-secret-data';
       const password = 'legacy-password';
       const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
       const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
-
       const key = await deriveKey(password, salt, PBKDF2_ITERATIONS_V1);
       const ciphertext = await globalThis.crypto.subtle.encrypt(
         { name: 'AES-GCM', iv },
@@ -85,20 +87,18 @@ describe('encryption-primitives', () => {
         ciphertext: Buffer.from(ciphertext).toString('base64'),
       };
 
-      const decrypted = await decrypt(legacyPayload, password);
-      expect(decrypted).toBe(plaintext);
+      await expect(decrypt(legacyPayload, password)).resolves.toBe(plaintext);
 
-      // Explicit v1 metadata with stored iterations also decrypts
       const explicitV1Payload: EncryptedPayload = {
         ...legacyPayload,
-        version: 1,
+        version: ENCRYPTION_PAYLOAD_VERSION_V1,
         iterations: PBKDF2_ITERATIONS_V1,
       };
       await expect(decrypt(explicitV1Payload, password)).resolves.toBe(plaintext);
     });
 
-    it('should reject v2 payloads with downgraded iterations or unsupported version (#1804)', async () => {
-      const encrypted = await encrypt('Secret data', 'password');
+    it('rejects v2 payloads with low iterations or unsupported version (#1804)', async () => {
+      const encrypted = await encrypt('sensitive', 'password');
 
       await expect(
         decrypt({ ...encrypted, iterations: PBKDF2_ITERATIONS_V1 }, 'password')

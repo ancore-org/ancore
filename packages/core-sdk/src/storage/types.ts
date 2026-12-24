@@ -1,7 +1,7 @@
 export interface EncryptedPayload {
-  /** Payload schema version (omitted on legacy v1 payloads) */
+  /** Payload format version (defaults to 1 when omitted on legacy payloads) */
   version?: number;
-  /** PBKDF2 iteration count used for key derivation (omitted on legacy v1 payloads) */
+  /** PBKDF2 iteration count used for key derivation (defaults to v1 count when omitted) */
   iterations?: number;
   /** Base64-encoded Initialization Vector */
   iv: string;

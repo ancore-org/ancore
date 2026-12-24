@@ -1,5 +1,11 @@
-import { PBKDF2_ITERATIONS_V1, PBKDF2_ITERATIONS_V2 } from './encryption-primitives';
 import { InvalidPasswordError } from '../errors';
+import {
+  ENCRYPTION_PAYLOAD_VERSION_V1,
+  ENCRYPTION_PAYLOAD_VERSION_V2,
+  MAX_PBKDF2_ITERATIONS,
+  PBKDF2_ITERATIONS_V1,
+  PBKDF2_ITERATIONS_V2,
+} from './encryption-primitives';
 import {
   AccountData,
   EncryptedPayload,
@@ -12,9 +18,6 @@ import {
 const MASTER_SALT_STORAGE_KEY = 'master_salt';
 const VERIFICATION_PAYLOAD_STORAGE_KEY = 'verification_payload';
 const DEFAULT_DATA_KEYS = ['account', 'sessionKeys', 'recentRecipients'] as const;
-const CURRENT_PAYLOAD_VERSION = 2;
-const DEFAULT_PBKDF2_ITERATIONS = PBKDF2_ITERATIONS_V2;
-const MAX_PBKDF2_ITERATIONS = 1_000_000;
 
 function assertValidPassword(password: unknown, label: string): asserts password is string {
   if (typeof password !== 'string' || password.length === 0) {
@@ -129,11 +132,11 @@ function isEncryptedPayload(value: unknown): value is EncryptedPayload {
     return false;
   }
 
-  if (payload.version !== undefined && typeof payload.version !== 'number') {
+  if (payload.version !== undefined && !Number.isSafeInteger(payload.version)) {
     return false;
   }
 
-  if (payload.iterations !== undefined && typeof payload.iterations !== 'number') {
+  if (payload.iterations !== undefined && !Number.isSafeInteger(payload.iterations)) {
     return false;
   }
 
@@ -141,9 +144,8 @@ function isEncryptedPayload(value: unknown): value is EncryptedPayload {
 }
 
 function resolvePayloadIterations(payload: EncryptedPayload): number {
-  const version = payload.version ?? 1;
-
-  if (version === 1) {
+  const version = payload.version ?? ENCRYPTION_PAYLOAD_VERSION_V1;
+  if (version === ENCRYPTION_PAYLOAD_VERSION_V1) {
     const iterations = payload.iterations ?? PBKDF2_ITERATIONS_V1;
     if (
       !Number.isSafeInteger(iterations) ||
@@ -155,7 +157,7 @@ function resolvePayloadIterations(payload: EncryptedPayload): number {
     return iterations;
   }
 
-  if (version === CURRENT_PAYLOAD_VERSION) {
+  if (version === ENCRYPTION_PAYLOAD_VERSION_V2) {
     const iterations = payload.iterations;
     if (
       typeof iterations !== 'number' ||
@@ -229,27 +231,18 @@ export class SecureStorageManager {
       // First run: generate salt in memory only
       masterSalt = this.initializeMasterSalt();
 
-      try {
-        // Derive encryption key from password and master salt
-        this.encryptionKey = await this.deriveEncryptionKey(
-          password,
-          masterSalt,
-          DEFAULT_PBKDF2_ITERATIONS
-        );
+      // Derive encryption key from password and master salt
+      this.encryptionKey = await this.deriveEncryptionKey(password, masterSalt);
 
-        // Store verification payload first, then persist salt last (atomic ordering)
-        await this.createVerificationPayload();
-        await this.storage.set(MASTER_SALT_STORAGE_KEY, bufferToBase64(masterSalt));
+      // Store verification payload first, then persist salt last (atomic ordering)
+      await this.createVerificationPayload();
+      await this.storage.set(MASTER_SALT_STORAGE_KEY, bufferToBase64(masterSalt));
 
-        this.touch();
-        return true;
-      } catch (error) {
-        this.lock();
-        throw error;
-      }
+      this.touch();
+      return true;
     }
 
-    // Subsequent run: resolve iteration count from verification payload and verify password
+    // Subsequent run: inspect verification payload to determine vault PBKDF2 parameters
     const verificationPayload = await this.readEncryptedPayload(VERIFICATION_PAYLOAD_STORAGE_KEY);
     if (!verificationPayload) {
       this.lock();
@@ -378,7 +371,7 @@ export class SecureStorageManager {
   private async deriveEncryptionKey(
     password: string,
     masterSalt: Uint8Array,
-    iterations: number = DEFAULT_PBKDF2_ITERATIONS
+    iterations: number = PBKDF2_ITERATIONS_V2
   ): Promise<CryptoKey> {
     const encoder = new TextEncoder();
     const passwordKey = await globalThis.crypto.subtle.importKey(
@@ -445,7 +438,7 @@ export class SecureStorageManager {
 
   private async deriveAesKey(
     salt: Uint8Array,
-    iterations: number = DEFAULT_PBKDF2_ITERATIONS
+    iterations: number = PBKDF2_ITERATIONS_V2
   ): Promise<CryptoKey> {
     if (!this.encryptionKey) throw new Error('Storage manager is locked');
     return globalThis.crypto.subtle.deriveKey(
@@ -466,7 +459,7 @@ export class SecureStorageManager {
     const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
     const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
 
-    const aesKey = await this.deriveAesKey(salt, DEFAULT_PBKDF2_ITERATIONS);
+    const aesKey = await this.deriveAesKey(salt, PBKDF2_ITERATIONS_V2);
     const encoder = new TextEncoder();
 
     const ciphertext = await globalThis.crypto.subtle.encrypt(
@@ -476,8 +469,8 @@ export class SecureStorageManager {
     );
 
     return {
-      version: CURRENT_PAYLOAD_VERSION,
-      iterations: DEFAULT_PBKDF2_ITERATIONS,
+      version: ENCRYPTION_PAYLOAD_VERSION_V2,
+      iterations: PBKDF2_ITERATIONS_V2,
       salt: bufferToBase64(salt),
       iv: bufferToBase64(iv),
       data: bufferToBase64(ciphertext),
@@ -708,11 +701,9 @@ export class SecureStorageManager {
       return false;
     }
 
-    // Verify the current password from a clean state — an already-unlocked
-    // manager must not let a wrong password through.
-    this.lock();
     const verificationPayload = await this.readEncryptedPayload(VERIFICATION_PAYLOAD_STORAGE_KEY);
     if (!verificationPayload) {
+      this.lock();
       return false;
     }
 
@@ -720,9 +711,13 @@ export class SecureStorageManager {
     try {
       masterIterations = resolvePayloadIterations(verificationPayload);
     } catch {
+      this.lock();
       return false;
     }
 
+    // Verify the current password from a clean state — an already-unlocked
+    // manager must not let a wrong password through.
+    this.lock();
     this.encryptionKey = await this.deriveEncryptionKey(
       currentPassword,
       masterSalt,
@@ -751,12 +746,12 @@ export class SecureStorageManager {
       }
     }
 
-    // Switch to a key derived from the new password and a fresh master salt.
+    // Switch to a key derived from the new password and a fresh master salt (upgraded to v2).
     const newMasterSalt = this.initializeMasterSalt();
     this.encryptionKey = await this.deriveEncryptionKey(
       newPassword,
       newMasterSalt,
-      DEFAULT_PBKDF2_ITERATIONS
+      PBKDF2_ITERATIONS_V2
     );
 
     // Re-encrypt data and verification payload before persisting the new salt,

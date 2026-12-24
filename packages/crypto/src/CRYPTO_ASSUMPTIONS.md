@@ -4,7 +4,7 @@
 - Mnemonic import and derivation accept only normalized 12-word phrases in the standard wordlist casing.
 - BIP39 passphrases are not supported; derivation always uses the bare mnemonic with the `mnemonic` salt prefix.
 - Stellar key derivation uses the hardened path `m/44'/148'/{index}'`.
-- Secret material encryption uses PBKDF2-SHA256 with 600,000 iterations (v2) and AES-256-GCM, while retaining backward-compatible decryption for v1 payloads (100,000 iterations).
+- Secret material encryption uses PBKDF2-SHA256 with 600,000 iterations (v2) and AES-256-GCM; legacy v1 payloads (100,000+ iterations) remain supported for decryption using their stored iteration count.
 - Signature helpers only support Stellar Ed25519 transaction envelopes and raw message verification.
 - Compare secret bytes, MAC tags, and derived keys with `timingSafeEqual` from `timing-safe.ts`; do not use `===` or short-circuiting array equality on sensitive material.
 

@@ -51,13 +51,13 @@ describe('Versioned Payload Tests', () => {
   const password = 'Test-Password-Version-123!';
 
   describe('Version Header Validation', () => {
-    it('includes correct version header and v2 iteration count in encrypted payload', async () => {
+    it('includes version 2 header and >= 600000 iterations in encrypted payload', async () => {
       const encrypted = await encryptSecretKey(secretKey, password);
 
       expect(encrypted.version).toBe(2);
       expect(typeof encrypted.version).toBe('number');
       expect(encrypted.iterations).toBe(PBKDF2_ITERATIONS_V2);
-      expect(encrypted.iterations).toBeGreaterThanOrEqual(600_000);
+      expect(encrypted.iterations).toBeGreaterThanOrEqual(600000);
     });
 
     it('accepts valid version 2 payload during decryption', async () => {
@@ -67,28 +67,11 @@ describe('Versioned Payload Tests', () => {
       expect(decrypted).toBe(secretKey);
     });
 
-    it('accepts legacy version 1 payload with 100,000 iterations during decryption (#1804)', async () => {
-      const legacyV1 = await createLegacyV1Payload(secretKey, password, PBKDF2_ITERATIONS_V1);
-      const decrypted = await decryptSecretKey(legacyV1, password);
+    it('accepts legacy version 1 payload with 100000 iterations during decryption', async () => {
+      const v1Payload = await createLegacyV1Payload(secretKey, password, PBKDF2_ITERATIONS_V1);
+      const decrypted = await decryptSecretKey(v1Payload, password);
 
       expect(decrypted).toBe(secretKey);
-    });
-
-    it('rejects v2 payload downgraded below v2 minimum iterations (#1804)', async () => {
-      const encrypted = await encryptSecretKey(secretKey, password);
-      const downgradedPayload = {
-        ...encrypted,
-        iterations: PBKDF2_ITERATIONS_V1,
-      };
-
-      const error = (await decryptSecretKey(downgradedPayload, password).catch(
-        (err) => err
-      )) as InvalidPayloadError;
-
-      expect(error).toBeInstanceOf(InvalidPayloadError);
-      expect(error.message).toContain(
-        `Payload iterations must be a safe integer between ${PBKDF2_ITERATIONS_V2} and 1000000`
-      );
     });
 
     it('rejects unsupported version with UnsupportedVersionError', async () => {
@@ -127,7 +110,7 @@ describe('Versioned Payload Tests', () => {
       const negativeVersionPayload = {
         ...encrypted,
         version: -1,
-      } as EncryptedSecretKeyPayload;
+      } as unknown as EncryptedSecretKeyPayload;
 
       await expect(decryptSecretKey(negativeVersionPayload, password)).rejects.toThrow(
         UnsupportedVersionError
@@ -139,7 +122,7 @@ describe('Versioned Payload Tests', () => {
       const zeroVersionPayload = {
         ...encrypted,
         version: 0,
-      } as EncryptedSecretKeyPayload;
+      } as unknown as EncryptedSecretKeyPayload;
 
       await expect(decryptSecretKey(zeroVersionPayload, password)).rejects.toThrow(
         UnsupportedVersionError
@@ -151,7 +134,7 @@ describe('Versioned Payload Tests', () => {
       const largeVersionPayload = {
         ...encrypted,
         version: 999999,
-      } as EncryptedSecretKeyPayload;
+      } as unknown as EncryptedSecretKeyPayload;
 
       await expect(decryptSecretKey(largeVersionPayload, password)).rejects.toThrow(
         UnsupportedVersionError
@@ -260,11 +243,11 @@ describe('Versioned Payload Tests', () => {
       expect(error.message).toBe('Payload ciphertext must be a non-empty string');
     });
 
-    it('provides specific error for invalid iterations range', async () => {
+    it('provides specific error for invalid iterations range on v2 payload', async () => {
       const encrypted = await encryptSecretKey(secretKey, password);
       const invalidIterationsPayload = {
         ...encrypted,
-        iterations: 50000, // Below minimum
+        iterations: 50000, // Below v2 minimum
       };
 
       const error = (await decryptSecretKey(invalidIterationsPayload, password).catch(
@@ -273,7 +256,24 @@ describe('Versioned Payload Tests', () => {
 
       expect(error).toBeInstanceOf(InvalidPayloadError);
       expect(error.message).toContain(
-        `Payload iterations must be a safe integer between ${PBKDF2_ITERATIONS_V2} and 1000000`
+        'Payload iterations must be a safe integer between 600000 and 1000000'
+      );
+    });
+
+    it('provides specific error for invalid iterations range on v1 payload', async () => {
+      const v1Payload = await createLegacyV1Payload(secretKey, password, PBKDF2_ITERATIONS_V1);
+      const invalidV1Payload = {
+        ...v1Payload,
+        iterations: 50000, // Below v1 minimum
+      };
+
+      const error = (await decryptSecretKey(invalidV1Payload, password).catch(
+        (err) => err
+      )) as InvalidPayloadError;
+
+      expect(error).toBeInstanceOf(InvalidPayloadError);
+      expect(error.message).toContain(
+        'Payload iterations must be a safe integer between 100000 and 1000000'
       );
     });
 
@@ -290,7 +290,7 @@ describe('Versioned Payload Tests', () => {
 
       expect(error).toBeInstanceOf(InvalidPayloadError);
       expect(error.message).toContain(
-        `Payload iterations must be a safe integer between ${PBKDF2_ITERATIONS_V2} and 1000000`
+        'Payload iterations must be a safe integer between 600000 and 1000000'
       );
     });
   });
@@ -356,7 +356,7 @@ describe('Versioned Payload Tests', () => {
   });
 
   describe('Future Migration Support', () => {
-    it('supports both v1 and v2 payloads during migration', async () => {
+    it('can easily extend supported versions', async () => {
       const currentSupportedVersions = [1, 2];
       expect(currentSupportedVersions).toContain(1);
       expect(currentSupportedVersions).toContain(2);

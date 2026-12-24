@@ -3,11 +3,24 @@
  * Implements PBKDF2 key derivation and AES-GCM encryption/decryption
  */
 
+/** Legacy v1 encryption payload version (implicit when version field is omitted). */
+export const ENCRYPTION_PAYLOAD_VERSION_V1 = 1;
+/** Current v2 encryption payload version with hardened PBKDF2 iteration count. */
+export const ENCRYPTION_PAYLOAD_VERSION_V2 = 2;
+const CURRENT_PAYLOAD_VERSION = ENCRYPTION_PAYLOAD_VERSION_V2;
+
+/** Legacy v1 PBKDF2 iteration count (retained for decrypting existing v1 payloads). */
 export const PBKDF2_ITERATIONS_V1 = 100_000;
+/** Default PBKDF2 iteration count for v2 payloads (OWASP PBKDF2-HMAC-SHA256 guidance). */
 export const PBKDF2_ITERATIONS_V2 = 600_000;
-const DEFAULT_PBKDF2_ITERATIONS = PBKDF2_ITERATIONS_V2;
-const MAX_PBKDF2_ITERATIONS = 1_000_000;
-const CURRENT_PAYLOAD_VERSION = 2;
+/** Upper bound on PBKDF2 iterations accepted during decryption to prevent DoS. */
+export const MAX_PBKDF2_ITERATIONS = 1_000_000;
+
+const SUPPORTED_PAYLOAD_VERSIONS = [
+  ENCRYPTION_PAYLOAD_VERSION_V1,
+  ENCRYPTION_PAYLOAD_VERSION_V2,
+] as const;
+
 const SALT_LENGTH = 16;
 const IV_LENGTH = 12;
 const AES_KEY_LENGTH = 256;
@@ -19,9 +32,9 @@ function toArrayBufferView(value: Uint8Array): Uint8Array<ArrayBuffer> {
 }
 
 export interface EncryptedPayload {
-  /** Payload schema version (omitted on legacy v1 payloads) */
+  /** Payload format version (defaults to 1 when omitted on legacy payloads) */
   version?: number;
-  /** PBKDF2 iteration count used for key derivation (omitted on legacy v1 payloads) */
+  /** PBKDF2 iteration count for key derivation (defaults to v1 count when omitted) */
   iterations?: number;
   /** Base64-encoded salt for PBKDF2 key derivation */
   salt: string;
@@ -32,34 +45,36 @@ export interface EncryptedPayload {
 }
 
 function resolvePayloadIterations(payload: EncryptedPayload): number {
-  const version = payload.version ?? 1;
+  const version = payload.version ?? ENCRYPTION_PAYLOAD_VERSION_V1;
+  if (
+    !Number.isSafeInteger(version) ||
+    !(SUPPORTED_PAYLOAD_VERSIONS as readonly number[]).includes(version)
+  ) {
+    throw new Error(`Unsupported payload version: ${String(version)}`);
+  }
 
-  if (version === 1) {
+  if (version === ENCRYPTION_PAYLOAD_VERSION_V1) {
     const iterations = payload.iterations ?? PBKDF2_ITERATIONS_V1;
     if (
       !Number.isSafeInteger(iterations) ||
       iterations < PBKDF2_ITERATIONS_V1 ||
       iterations > MAX_PBKDF2_ITERATIONS
     ) {
-      throw new Error('Invalid PBKDF2 iterations for v1 payload');
+      throw new Error('Invalid payload iteration count');
     }
     return iterations;
   }
 
-  if (version === CURRENT_PAYLOAD_VERSION) {
-    const iterations = payload.iterations;
-    if (
-      typeof iterations !== 'number' ||
-      !Number.isSafeInteger(iterations) ||
-      iterations < PBKDF2_ITERATIONS_V2 ||
-      iterations > MAX_PBKDF2_ITERATIONS
-    ) {
-      throw new Error('Invalid PBKDF2 iterations for v2 payload');
-    }
-    return iterations;
+  const iterations = payload.iterations;
+  if (
+    typeof iterations !== 'number' ||
+    !Number.isSafeInteger(iterations) ||
+    iterations < PBKDF2_ITERATIONS_V2 ||
+    iterations > MAX_PBKDF2_ITERATIONS
+  ) {
+    throw new Error('Invalid payload iteration count');
   }
-
-  throw new Error(`Unsupported encrypted payload version: ${String(version)}`);
+  return iterations;
 }
 
 /**
@@ -67,13 +82,13 @@ function resolvePayloadIterations(payload: EncryptedPayload): number {
  *
  * @param password - The password to derive from
  * @param salt - The salt bytes (typically 16 bytes)
- * @param iterations - Number of PBKDF2 iterations (default: 600000)
+ * @param iterations - Number of PBKDF2 iterations (default: PBKDF2_ITERATIONS_V2 = 600000)
  * @returns A CryptoKey suitable for AES-GCM encryption/decryption
  */
 export async function deriveKey(
   password: string,
   salt: Uint8Array,
-  iterations: number = DEFAULT_PBKDF2_ITERATIONS
+  iterations: number = PBKDF2_ITERATIONS_V2
 ): Promise<CryptoKey> {
   if (!globalThis.crypto?.subtle) {
     throw new Error('WebCrypto API is not available in this environment');
@@ -84,7 +99,7 @@ export async function deriveKey(
   }
 
   if (iterations > MAX_PBKDF2_ITERATIONS) {
-    throw new Error(`Iterations must be at most ${MAX_PBKDF2_ITERATIONS}`);
+    throw new Error(`Iterations must not exceed ${MAX_PBKDF2_ITERATIONS}`);
   }
 
   const passwordKey = await globalThis.crypto.subtle.importKey(
@@ -114,7 +129,7 @@ export async function deriveKey(
  *
  * @param plaintext - The data to encrypt
  * @param password - The password to derive the encryption key from
- * @returns An encrypted payload with version, iterations, salt, IV, and ciphertext
+ * @returns An encrypted payload with salt, IV, and ciphertext (all base64-encoded)
  */
 export async function encrypt(plaintext: string, password: string): Promise<EncryptedPayload> {
   if (!globalThis.crypto?.subtle) {
@@ -134,7 +149,7 @@ export async function encrypt(plaintext: string, password: string): Promise<Encr
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(IV_LENGTH));
 
   // Derive encryption key
-  const key = await deriveKey(password, salt, DEFAULT_PBKDF2_ITERATIONS);
+  const key = await deriveKey(password, salt, PBKDF2_ITERATIONS_V2);
 
   // Encrypt the plaintext
   const ciphertext = await globalThis.crypto.subtle.encrypt(
@@ -145,7 +160,7 @@ export async function encrypt(plaintext: string, password: string): Promise<Encr
 
   return {
     version: CURRENT_PAYLOAD_VERSION,
-    iterations: DEFAULT_PBKDF2_ITERATIONS,
+    iterations: PBKDF2_ITERATIONS_V2,
     salt: bufferToBase64(salt),
     iv: bufferToBase64(iv),
     ciphertext: bufferToBase64(ciphertext),
@@ -170,6 +185,7 @@ export async function decrypt(payload: EncryptedPayload, password: string): Prom
   }
 
   try {
+    // Resolve iteration count from payload version/metadata (defaults to v1 for legacy payloads)
     const iterations = resolvePayloadIterations(payload);
 
     // Decode base64 components

@@ -629,7 +629,7 @@ describe('backup', () => {
       if (!backup.account) throw new Error('Expected an encrypted account');
       const { salt, iv, ciphertext, version, iterations } = backup.account;
       const reorderedBackup = {
-        account: { ciphertext, iv, salt, version, iterations },
+        account: { ciphertext, iterations, iv, salt, version },
         metadata: backup.metadata,
         version: backup.version,
       };
