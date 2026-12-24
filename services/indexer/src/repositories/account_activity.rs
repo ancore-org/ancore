@@ -2,7 +2,7 @@ use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use lru::LruCache;
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder, Row};
 use std::num::NonZeroUsize;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -55,6 +55,24 @@ pub fn normalize_asset(asset: Option<&str>) -> (Option<String>, Option<String>) 
     }
 }
 
+/// Push the normalized asset filter onto an activity query.
+///
+/// The filter accepts the same shapes as [`normalize_asset`]: a bare code
+/// (`USDC`, `XLM`), `native`, or the canonical `CODE:ISSUER` form. Matching on
+/// `asset_code`/`asset_issuer` (the columns written on insert) makes
+/// `?asset=USDC` match `USDC:G...` rows and `?asset=XLM` match native rows.
+fn push_asset_filter(query: &mut QueryBuilder<Postgres>, asset: &str) {
+    let (asset_code, asset_issuer) = normalize_asset(Some(asset));
+    if let Some(code) = asset_code {
+        query.push(" AND asset_code = ");
+        query.push_bind(code);
+    }
+    if let Some(issuer) = asset_issuer {
+        query.push(" AND asset_issuer = ");
+        query.push_bind(issuer);
+    }
+}
+
 /// Parameters for inserting a new activity record.
 #[derive(Debug, Clone)]
 pub struct InsertActivity {
@@ -67,6 +85,8 @@ pub struct InsertActivity {
     pub ledger_seq: i64,
     pub created_at: DateTime<Utc>,
     pub metadata: Option<serde_json::Value>,
+    /// RPC event id; part of the idempotency key (#1955).
+    pub event_id: String,
 }
 
 /// Insert a single activity record, deriving `asset_code`/`asset_issuer`
@@ -77,16 +97,19 @@ pub struct InsertActivity {
 /// activity (a worker restart replaying already-processed ledgers, or an
 /// overlapping backfill range) is a no-op rather than a duplicate row.
 /// Returns `None` when the row already existed.
-pub async fn insert_activity(db: &mut PgConnection, params: &InsertActivity) -> Result<Option<Uuid>> {
+pub async fn insert_activity(
+    db: &mut PgConnection,
+    params: &InsertActivity,
+) -> Result<Option<Uuid>> {
     let (asset_code, asset_issuer) = normalize_asset(params.asset.as_deref());
 
     let id = Uuid::new_v4();
     let row = sqlx::query(
         "INSERT INTO account_activity \
          (id, account_id, activity_type, amount, asset, asset_code, asset_issuer, \
-          counterparty, tx_hash, ledger_seq, created_at, metadata) \
-         VALUES ($1, $2, $3, $4::numeric, $5, $6, $7, $8, $9, $10, $11, $12) \
-         ON CONFLICT (tx_hash, activity_type, ledger_seq) DO NOTHING \
+          counterparty, tx_hash, ledger_seq, created_at, metadata, event_id) \
+         VALUES ($1, $2, $3, $4::numeric, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
+         ON CONFLICT (tx_hash, activity_type, ledger_seq, event_id) DO NOTHING \
          RETURNING id",
     )
     .bind(id)
@@ -101,6 +124,7 @@ pub async fn insert_activity(db: &mut PgConnection, params: &InsertActivity) -> 
     .bind(params.ledger_seq)
     .bind(params.created_at)
     .bind(&params.metadata)
+    .bind(&params.event_id)
     .fetch_optional(&mut *db)
     .await?;
 
@@ -418,19 +442,7 @@ pub async fn get_account_activity(
     }
 
     if let Some(ref asset) = filter.asset {
-        let (asset_code, asset_issuer) = if asset == "native" {
-            ("XLM", None)
-        } else if let Some((code, issuer)) = asset.split_once(':') {
-            (code, Some(issuer))
-        } else {
-            (asset.as_str(), None)
-        };
-        query.push(" AND asset_code = ");
-        query.push_bind(asset_code);
-        if let Some(issuer) = asset_issuer {
-            query.push(" AND asset_issuer = ");
-            query.push_bind(issuer);
-        }
+        push_asset_filter(&mut query, asset);
     }
 
     if let Some(ref counterparty) = filter.counterparty {
@@ -472,7 +484,7 @@ pub async fn get_account_activity(
     query.push(effective_limit + 1); // Fetch one extra to detect next page
 
     // Build and execute query — parameters are already bound via push_bind above.
-    let rows = query.build().fetch_all(db).await?;
+    let mut rows = query.build().fetch_all(db).await?;
 
     let map_row = |row: &sqlx::postgres::PgRow| ActivityRecord {
         id: row.get("id"),
@@ -679,6 +691,39 @@ mod tests {
         let (code, issuer) = normalize_asset(Some(asset));
         assert_eq!(code, Some("CODE".to_string()));
         assert_eq!(issuer, Some("ISSUER:EXTRA".to_string()));
+    }
+
+    // ── asset filter ──────────────────────────────────────────────────────────
+
+    fn asset_filter_sql(asset: &str) -> String {
+        let mut query = QueryBuilder::<Postgres>::new("SELECT 1 FROM account_activity WHERE 1 = 1");
+        push_asset_filter(&mut query, asset);
+        query.into_string()
+    }
+
+    #[test]
+    fn asset_filter_matches_normalized_code_for_bare_code() {
+        let sql = asset_filter_sql("USDC");
+        assert!(sql.contains("asset_code = $1"), "{sql}");
+        assert!(!sql.contains("asset_issuer"), "{sql}");
+        assert!(!sql.contains(" AND asset = "), "{sql}");
+    }
+
+    #[test]
+    fn asset_filter_matches_native_code_for_native_and_xlm() {
+        for asset in ["native", "XLM"] {
+            let sql = asset_filter_sql(asset);
+            assert!(sql.contains("asset_code = $1"), "{asset}: {sql}");
+            assert!(!sql.contains("asset_issuer"), "{asset}: {sql}");
+        }
+    }
+
+    #[test]
+    fn asset_filter_binds_code_and_issuer_for_canonical_form() {
+        let issuer = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN";
+        let sql = asset_filter_sql(&format!("USDC:{issuer}"));
+        assert!(sql.contains("asset_code = $1"), "{sql}");
+        assert!(sql.contains("asset_issuer = $2"), "{sql}");
     }
 
     // ── cursor encoding ───────────────────────────────────────────────────────

@@ -41,13 +41,8 @@ export class PgNonceStore {
   }
 
   /**
-<<<<<<< HEAD
-   * Records the nonce as seen for the given session key.
-   * Throws 'Nonce already used' if the nonce was already recorded.
-=======
    * Atomically reserves a nonce for the given session key.
    * Throws an error if the nonce is already reserved.
->>>>>>> origin/main
    */
   async reserve(key: string, nonce: number): Promise<void> {
     try {
@@ -66,14 +61,11 @@ export class PgNonceStore {
         );
         throw new Error('Nonce already used');
       }
-<<<<<<< HEAD
-=======
       nonceOperations.increment('valid');
       rootLogger.debug(
         { key: redactSessionKey(key), nonce, status: 'valid', outcome: 'success' },
         'Nonce reserved'
       );
->>>>>>> origin/main
     } catch (err: unknown) {
       if (err instanceof Error && err.message === 'Nonce already used') {
         throw err;
@@ -82,30 +74,14 @@ export class PgNonceStore {
       const errorMessage = err instanceof Error ? err.message : String(err);
       rootLogger.error(
         { key: redactSessionKey(key), nonce, outcome: 'error', error: errorMessage },
-<<<<<<< HEAD
-        'PgNonceStore track query failed'
-=======
         'PgNonceStore reserve query failed'
->>>>>>> origin/main
       );
       throw err;
     }
   }
 
   /**
-<<<<<<< HEAD
-   * Atomically reserves a nonce for the given session key.
-   * Throws 'Nonce already used' if the nonce is already reserved/used.
-   */
-  async reserve(key: string, nonce: number): Promise<void> {
-    await this.track(key, nonce);
-  }
-
-  /**
-   * Releases a previously reserved nonce (e.g. after a failed attempt).
-=======
    * Releases a previously reserved nonce when validation fails.
->>>>>>> origin/main
    */
   async release(key: string, nonce: number): Promise<void> {
     try {

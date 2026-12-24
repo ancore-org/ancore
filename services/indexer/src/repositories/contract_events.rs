@@ -115,9 +115,9 @@ pub async fn insert_contract_event(
     let id = Uuid::new_v4();
     let row = sqlx::query(
         "INSERT INTO contract_events \
-         (id, contract_address, account_id, event_type, ledger_seq, timestamp, tx_hash, data) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
-         ON CONFLICT (tx_hash, event_type, ledger_seq) DO NOTHING \
+         (id, contract_address, account_id, event_type, ledger_seq, timestamp, tx_hash, data, event_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+         ON CONFLICT (tx_hash, event_type, ledger_seq, event_id) DO NOTHING \
          RETURNING id",
     )
     .bind(id)
@@ -128,6 +128,7 @@ pub async fn insert_contract_event(
     .bind(params.timestamp)
     .bind(&params.tx_hash)
     .bind(&params.data)
+    .bind(&params.event_id)
     .fetch_optional(&mut *db)
     .await?;
 

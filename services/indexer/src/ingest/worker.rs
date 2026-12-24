@@ -256,13 +256,22 @@ where
             stats.persisted = canonical.len();
         }
 
+        // A full batch can end partway through its last ledger. Checkpoint only
+        // up to the ledger before it, so a restart re-reads that ledger in full.
+        // The source resumes the rest in memory (#1954).
+        let checkpoint_ledger = if stats.fetched >= self.config.batch_size {
+            max_ledger.saturating_sub(1)
+        } else {
+            max_ledger
+        };
+
         // Advance checkpoint after successful sink + DLQ writes so we do not
         // re-fetch events that were either persisted or dead-lettered.
-        if max_ledger > last_seq {
+        if checkpoint_ledger > last_seq {
             self.checkpoint
                 .save(&Checkpoint {
                     stream: self.config.stream.clone(),
-                    last_ledger_seq: max_ledger,
+                    last_ledger_seq: checkpoint_ledger,
                 })
                 .await
                 .context("save checkpoint")?;
@@ -330,6 +339,7 @@ mod tests {
 
     fn raw(ledger_seq: u32, topic: &str) -> RawEvent {
         RawEvent {
+            event_id: String::new(),
             ledger_seq,
             ledger_close_time: Utc::now(),
             tx_hash: format!("{:0>64}", ledger_seq),
@@ -487,6 +497,42 @@ mod tests {
         let err = worker.run_once().await.unwrap_err();
         assert!(err.to_string().contains("dead-letter"));
         assert!(worker.current_checkpoint().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn full_batch_checkpoints_one_ledger_short_of_its_last_event() {
+        // A full batch may end partway through ledger 7, so the checkpoint stops
+        // at 6 and a restart re-reads ledger 7 in full (#1954).
+        let config = WorkerConfig {
+            batch_size: 2,
+            ..WorkerConfig::default()
+        };
+        let source = VecSource::new(vec![raw(6, "transfer"), raw(7, "transfer")]);
+        let mut worker = IngestWorker::new(config, source, MemorySink::default());
+
+        worker.run_once().await.unwrap();
+
+        assert_eq!(
+            worker.current_checkpoint().await.unwrap().last_ledger_seq,
+            6
+        );
+    }
+
+    #[tokio::test]
+    async fn short_batch_checkpoints_its_last_ledger() {
+        let config = WorkerConfig {
+            batch_size: 5,
+            ..WorkerConfig::default()
+        };
+        let source = VecSource::new(vec![raw(6, "transfer"), raw(7, "transfer")]);
+        let mut worker = IngestWorker::new(config, source, MemorySink::default());
+
+        worker.run_once().await.unwrap();
+
+        assert_eq!(
+            worker.current_checkpoint().await.unwrap().last_ledger_seq,
+            7
+        );
     }
 
     #[tokio::test]

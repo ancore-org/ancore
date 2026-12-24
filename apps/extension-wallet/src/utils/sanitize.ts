@@ -35,8 +35,9 @@ export function stripControlCharacters(str: string): string {
 }
 
 /**
- * Sanitizes an untrusted string by stripping control characters, escaping HTML,
- * and truncating to a maximum length.
+ * Sanitizes an untrusted string for plain-text React rendering by stripping
+ * control characters, HTML tags/scripts, and truncating to a maximum length.
+ * Does NOT HTML-escape, since React escapes text nodes itself.
  */
 export function sanitizeString(value: unknown, maxLength = 256): string {
   if (value === null || value === undefined) {
@@ -45,7 +46,7 @@ export function sanitizeString(value: unknown, maxLength = 256): string {
   const str = typeof value === 'string' ? value : String(value);
   const cleaned = stripControlCharacters(str.trim());
   const truncated = cleaned.slice(0, maxLength);
-  return escapeHtml(truncated);
+  return sanitizeText(truncated);
 }
 
 /**

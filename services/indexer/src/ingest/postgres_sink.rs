@@ -22,48 +22,8 @@ use crate::repositories::contract_events::insert_contract_event;
 use crate::schema::canonical::CanonicalEvent;
 use crate::schema::contract_event::InsertContractEvent;
 
-/// Normalises a raw asset string for storage in `account_activity`.
-///
-/// The canonical schema uses `"native"` for XLM and `"CODE:ISSUER"` for
-/// issued assets. Statements expect the code and issuer separately, so we
-/// map `"native"` to `"XLM"` and split `"CODE:ISSUER"` into its parts.
-/// Returns `(asset_code, asset_issuer)`.
-fn normalise_asset(raw: &str) -> (String, Option<String>) {
-    if raw.eq_ignore_ascii_case("native") {
-        return ("XLM".to_string(), None);
-    }
-    match raw.split_once(':') {
-        Some((code, issuer)) if !code.is_empty() && !issuer.is_empty() => {
-            (code.to_string(), Some(issuer.to_string()))
-        }
-        _ => (raw.to_string(), None),
-    }
-}
-
-/// Builds the `account_activity.metadata` JSON for an ingested event.
-///
-/// Every event persisted by the sink has been accepted into the indexer, so
-/// its status is `"confirmed"`. A memo is only included when the source
-/// event actually carries one — we never fabricate a value.
-fn build_metadata(event: &CanonicalEvent) -> serde_json::Value {
-    let mut metadata = serde_json::Map::new();
-    metadata.insert(
-        "status".to_string(),
-        serde_json::Value::String("confirmed".to_string()),
-    );
-    if let Some(memo) = event
-        .raw
-        .data
-        .get("memo")
-        .and_then(|v| v.as_str())
-        .filter(|m| !m.is_empty())
-    {
-        metadata.insert(
-            "memo".to_string(),
-            serde_json::Value::String(memo.to_string()),
-        );
-    }
-    serde_json::Value::Object(metadata)
+fn activity_metadata() -> Option<serde_json::Value> {
+    Some(serde_json::json!({ "status": "confirmed" }))
 }
 
 /// Persists canonical events to the `contract_events` and `account_activity`
@@ -114,28 +74,11 @@ impl EventSink for PostgresEventSink {
                     timestamp: event.occurred_at,
                     tx_hash: event.tx_hash.clone(),
                     data,
+                    event_id: event.raw.event_id.clone(),
                 },
             )
             .await
             .map_err(|e| anyhow::anyhow!("insert_contract_event: {e}"))?;
-
-            let (asset_code, asset_issuer) = match event.asset.as_deref() {
-                Some(raw) => {
-                    let (code, issuer) = normalise_asset(raw);
-                    (Some(code), issuer)
-                }
-                None => (None, None),
-            };
-
-            let mut metadata = build_metadata(event);
-            if let Some(issuer) = &asset_issuer {
-                if let Some(obj) = metadata.as_object_mut() {
-                    obj.insert(
-                        "asset_issuer".to_string(),
-                        serde_json::Value::String(issuer.clone()),
-                    );
-                }
-            }
 
             let insert_result = insert_activity(
                 &mut *transaction,
@@ -143,12 +86,13 @@ impl EventSink for PostgresEventSink {
                     account_id: event.account_id.clone(),
                     activity_type: event.kind.to_string(),
                     amount: event.amount.clone(),
-                    asset: asset_code,
+                    asset: event.asset.clone(),
                     counterparty: event.counterparty.clone(),
                     tx_hash: event.tx_hash.clone(),
                     ledger_seq: i64::from(event.ledger_seq),
                     created_at: event.occurred_at,
-                    metadata: Some(metadata),
+                    metadata: activity_metadata(),
+                    event_id: event.raw.event_id.clone(),
                 },
             )
             .await
@@ -204,6 +148,14 @@ mod tests {
         pool
     }
 
+    #[test]
+    fn ingested_activity_metadata_records_confirmed_status() {
+        assert_eq!(
+            activity_metadata(),
+            Some(serde_json::json!({ "status": "confirmed" }))
+        );
+    }
+
     fn make_event(tx_hash: &str, ledger_seq: u32) -> CanonicalEvent {
         CanonicalEvent {
             id: Uuid::new_v4(),
@@ -217,6 +169,7 @@ mod tests {
             asset: Some("native".into()),
             counterparty: Some("GCOUNTERPARTY0000000000000000000000000000000000000".into()),
             raw: RawEvent {
+                event_id: String::new(),
                 ledger_seq,
                 ledger_close_time: Utc::now(),
                 tx_hash: tx_hash.into(),
@@ -254,27 +207,40 @@ mod tests {
         assert_eq!(contract_event_count, 1);
     }
 
-    #[test]
-    fn normalise_asset_maps_native_to_xlm() {
-        assert_eq!(normalise_asset("native"), ("XLM".to_string(), None));
-    }
+    #[tokio::test]
+    #[ignore] // Requires test database
+    async fn two_distinct_events_of_one_type_in_one_transaction_both_persist() {
+        // #1955: the second transfer used to collapse into the first on
+        // (tx_hash, type, ledger). Distinct RPC event ids keep both rows.
+        let pool = setup_test_db().await;
+        let tx_hash = format!("{:0>64}", "sinktest3");
+        let mut first = make_event(&tx_hash, 900_003);
+        first.raw.event_id = "0000900003-0000000001".into();
+        let mut second = make_event(&tx_hash, 900_003);
+        second.raw.event_id = "0000900003-0000000002".into();
 
-    #[test]
-    fn normalise_asset_splits_code_and_issuer() {
-        let issuer = "GUSDCISSUER0000000000000000000000000000000000000000";
-        let raw = format!("USDC:{issuer}");
-        assert_eq!(
-            normalise_asset(&raw),
-            ("USDC".to_string(), Some(issuer.to_string()))
-        );
-    }
+        let mut sink = PostgresEventSink::new(pool.clone());
+        sink.persist(&[first.clone(), second.clone()])
+            .await
+            .unwrap();
+        // Replaying both must add nothing.
+        sink.persist(&[first, second]).await.unwrap();
 
-    #[test]
-    fn build_metadata_marks_confirmed_and_omits_absent_memo() {
-        let event = make_event(&format!("{:0>64}", "metatest"), 900_003);
-        let metadata = build_metadata(&event);
-        assert_eq!(metadata["status"], "confirmed");
-        assert!(metadata.get("memo").is_none());
+        let contract_event_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM contract_events WHERE tx_hash = $1")
+                .bind(&tx_hash)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let activity_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM account_activity WHERE tx_hash = $1")
+                .bind(&tx_hash)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+
+        assert_eq!(contract_event_count, 2, "both events must persist");
+        assert_eq!(activity_count, 2, "both activities must persist");
     }
 
     #[tokio::test]
@@ -327,6 +293,9 @@ mod tests {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        assert_eq!(contract_event_count, 0, "failed event must roll back both writes");
+        assert_eq!(
+            contract_event_count, 0,
+            "failed event must roll back both writes"
+        );
     }
 }
