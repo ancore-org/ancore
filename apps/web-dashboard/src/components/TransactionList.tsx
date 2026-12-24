@@ -12,6 +12,7 @@ import { Download, Clock, ChevronUp, ChevronDown, Inbox, SearchX } from 'lucide-
 import type { Transaction, TransactionStatus } from '../types/dashboard';
 import { useTableDensity } from '../contexts/TableDensityContext';
 import { formatTxDate } from '../lib/formatDate';
+import { formatAssetAmount, formatAssetAmountValue } from '../lib/format-asset-amount';
 
 interface TransactionListProps {
   transactions: Transaction[];
@@ -99,7 +100,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
     const rows = transactions.map((tx) => [
       escapeCSV(tx.id),
       escapeCSV(tx.type),
-      escapeCSV(tx.amount.toString()),
+      escapeCSV(formatAssetAmountValue(tx.amount)),
       escapeCSV(tx.timestamp.toISOString()),
       escapeCSV(tx.status),
       escapeCSV(tx.counterparty),
@@ -224,7 +225,7 @@ export const TransactionList: React.FC<TransactionListProps> = ({
                 <div className="flex items-center gap-3">
                   <span className="font-medium">
                     {tx.type === 'send' ? '-' : '+'}
-                    {tx.amount} XLM
+                    {formatAssetAmount(tx.amount)}
                   </span>
                   <Badge variant={getStatusBadgeVariant(tx.status, isOptimistic)}>
                     {getStatusDisplay(tx.status, isOptimistic)}

@@ -58,12 +58,9 @@ export class WalletNotInstalledError extends WalletApiError {
 }
 
 export class WalletTimeoutError extends WalletApiError {
-  readonly timeoutMs: number;
-
-  constructor(timeoutMs: number) {
-    super(`Request timed out after ${timeoutMs}ms`);
+  constructor(message = 'Request timed out') {
+    super(message);
     this.name = 'WalletTimeoutError';
-    this.timeoutMs = timeoutMs;
   }
 }
 
@@ -117,7 +114,7 @@ export function sendExternalRequest<T = unknown>(
   return new Promise<T>((resolve, reject) => {
     const timer = window.setTimeout(() => {
       window.removeEventListener('message', onMessage);
-      reject(new WalletTimeoutError(timeoutMs));
+      reject(new WalletTimeoutError(`Request timed out after ${timeoutMs}ms`));
     }, timeoutMs);
 
     function onMessage(event: MessageEvent) {

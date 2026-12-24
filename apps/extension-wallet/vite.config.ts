@@ -1,7 +1,23 @@
 import fs from 'fs';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
+
+const AI_AGENT_API_KEY_ENV = 'VITE_AI_AGENT_API_KEY';
+
+/**
+ * Vite inlines every VITE_* variable into the built bundle, so a service
+ * credential named VITE_AI_AGENT_API_KEY would be readable by anyone who
+ * installs the extension. Fail extension builds when it is configured.
+ */
+export function assertNoExtensionAiAgentKey(value: string | undefined): void {
+  if (value) {
+    throw new Error(
+      `${AI_AGENT_API_KEY_ENV} must not be set for extension builds because Vite would ` +
+        'inline the secret into the bundle. Route ai-agent requests through a backend proxy.'
+    );
+  }
+}
 
 /**
  * Fails the build if the popup HTML output contains inline scripts or
@@ -28,6 +44,44 @@ function cspInlineScriptGuard(): Plugin {
   };
 }
 
+/**
+ * Fails the build if the AI-agent API key is present in the environment or
+ * ends up inlined into any emitted bundle chunk. The key must never ship
+ * inside the extension; requests go through a backend that holds the secret.
+ */
+function aiAgentApiKeyGuard(): Plugin {
+  return {
+    name: 'ai-agent-api-key-guard',
+    apply: 'build',
+    buildStart() {
+      const key = process.env.VITE_AI_AGENT_API_KEY;
+      if (key && key.trim().length > 0) {
+        this.error(
+          'VITE_AI_AGENT_API_KEY must not be set for the extension build. ' +
+            'The AI-agent API key is a server-side secret and must never be inlined into the bundle.'
+        );
+      }
+    },
+    generateBundle(_options, bundle) {
+      const key = process.env.VITE_AI_AGENT_API_KEY;
+      if (!key || key.trim().length === 0) return;
+      for (const [fileName, chunk] of Object.entries(bundle)) {
+        const source =
+          chunk.type === 'asset'
+            ? String(chunk.source)
+            : chunk.type === 'chunk'
+              ? chunk.code
+              : '';
+        if (source.includes(key)) {
+          this.error(
+            `Secret leak: VITE_AI_AGENT_API_KEY value was found in emitted file "${fileName}".`
+          );
+        }
+      }
+    },
+  };
+}
+
 function manifestPlugin(): Plugin {
   return {
     name: 'extension-manifest',
@@ -43,7 +97,12 @@ function manifestPlugin(): Plugin {
   };
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
+  if (command === 'build') {
+    const env = loadEnv(mode, __dirname, 'VITE_');
+    assertNoExtensionAiAgentKey(env[AI_AGENT_API_KEY_ENV]);
+  }
+
   const aliases: Record<string, string> = {
     '@': path.resolve(__dirname, './src'),
     '@ancore/core-sdk': path.resolve(__dirname, '../../packages/core-sdk/src/index.ts'),
@@ -62,7 +121,7 @@ export default defineConfig(({ mode }) => {
   }
 
   return {
-    plugins: [react(), cspInlineScriptGuard(), manifestPlugin()],
+    plugins: [react(), cspInlineScriptGuard(), aiAgentApiKeyGuard(), manifestPlugin()],
     publicDir: 'public',
     define: {
       'import.meta.env.VITE_RELAYER_URL': JSON.stringify(

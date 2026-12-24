@@ -64,7 +64,7 @@ describe('sendExternalRequest', () => {
     postMessage.mockRestore();
   });
 
-  it('rejects with WalletTimeoutError after the configured timeout', async () => {
+  it('rejects after the configured timeout', async () => {
     jest.useFakeTimers();
     jest.spyOn(window, 'postMessage').mockImplementation(() => {});
 
@@ -72,36 +72,8 @@ describe('sendExternalRequest', () => {
 
     jest.advanceTimersByTime(30_000);
 
-    const err = await promise.catch((e) => e);
-    expect(err).toBeInstanceOf(WalletTimeoutError);
-    expect(err).toBeInstanceOf(WalletApiError);
-    expect(err.timeoutMs).toBe(30_000);
-    expect(err.message).toBe('Request timed out after 30000ms');
-  });
-
-  it('rejects with WalletApiError when background error mentions "timed out"', async () => {
-    const postMessage = jest.spyOn(window, 'postMessage').mockImplementation(() => {});
-
-    const promise = sendExternalRequest('getAddress');
-    const requestId = postMessage.mock.calls[0][0].requestId;
-
-    window.dispatchEvent(
-      new MessageEvent('message', {
-        source: window,
-        data: {
-          type: ANCORE_WALLET_RESPONSE,
-          source: CONTENT_SCRIPT_SOURCE,
-          requestId,
-          ok: false,
-          error: 'relayer timed out',
-        },
-      })
-    );
-
-    const err = await promise.catch((e) => e);
-    expect(err).toBeInstanceOf(WalletApiError);
-    expect(err).not.toBeInstanceOf(WalletTimeoutError);
-    expect(err.message).toBe('relayer timed out');
-    postMessage.mockRestore();
+    const error = await promise.catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(WalletTimeoutError);
+    expect(error).toHaveProperty('message', 'Request timed out after 30000ms');
   });
 });

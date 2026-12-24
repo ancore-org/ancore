@@ -1,5 +1,14 @@
 import { MobileWalletEnvironmentError, loadMobileWalletEnvironment } from '../environment';
 
+const setDevBuild = (value: boolean | undefined): void => {
+  const globalWithDev = globalThis as typeof globalThis & { __DEV__?: boolean };
+  if (value === undefined) {
+    delete globalWithDev.__DEV__;
+  } else {
+    globalWithDev.__DEV__ = value;
+  }
+};
+
 describe('loadMobileWalletEnvironment', () => {
   const baseEnv = {
     ANCORE_ACCOUNT_CONTRACT_ID: 'CAAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQC526',
@@ -80,5 +89,41 @@ describe('loadMobileWalletEnvironment', () => {
     });
 
     expect(environment.walletConnectProjectId).toBe('test-project-id');
+  });
+
+  it('allows the remote-config bypass in development builds', () => {
+    setDevBuild(true);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const environment = loadMobileWalletEnvironment({
+        ...baseEnv,
+        ANCORE_MOBILE_REMOTE_CONFIG_BYPASS: 'true',
+      });
+
+      expect(environment.remoteConfigBypass).toBe(true);
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      warnSpy.mockRestore();
+      setDevBuild(undefined);
+    }
+  });
+
+  it('ignores the remote-config bypass outside development builds', () => {
+    setDevBuild(false);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const environment = loadMobileWalletEnvironment({
+        ...baseEnv,
+        ANCORE_MOBILE_REMOTE_CONFIG_BYPASS: 'true',
+      });
+
+      expect(environment.remoteConfigBypass).toBe(false);
+      expect(warnSpy).toHaveBeenCalledWith(
+        'ANCORE_MOBILE_REMOTE_CONFIG_BYPASS is only honored in development builds; ignoring it.'
+      );
+    } finally {
+      warnSpy.mockRestore();
+      setDevBuild(undefined);
+    }
   });
 });

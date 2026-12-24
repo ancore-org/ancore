@@ -109,6 +109,7 @@ export {
   TransactionSubmissionError,
   PaymentRequestValidationError,
   InvalidAmountError,
+  InvalidPasswordError,
   StrKeyValidationError,
   isRateLimitError,
   isInsufficientBalance,

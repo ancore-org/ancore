@@ -27,6 +27,7 @@
     "@ancore/stellar": "workspace:*",
     "@ancore/types": "workspace:*",
     "@ancore/wallet-shared": "workspace:*",
+    "@react-native-clipboard/clipboard": "^1.17.2",
     "@reown/walletkit": "^1.5.5",
     "@stellar/stellar-sdk": "^13.3.0",
     "@walletconnect/core": "^2.23.9",
@@ -36,6 +37,7 @@
     "jail-monkey": "^3.0.0",
     "react": "^18.3.1",
     "react-native-biometrics": "^3.0.1",
+    "react-native-haptic-feedback": "^3.0.0",
     "react-native-keychain": "^10.0.0"
   },
   "peerDependencies": {

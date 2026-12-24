@@ -44,6 +44,7 @@ export function createMobileSecureStorageManager(
     manager,
     dispose: () => {
       subscription?.remove();
+      subscription = undefined;
     },
   };
 }

@@ -48,7 +48,7 @@ metrics-exporter-prometheus = { version = "0.18", default-features = false, feat
 
 # Environment
 dotenvy = "0.15"
-stellar-xdr = { version = "30.0.0", features = ["curr"] }
+stellar-xdr = "30.0.0"
 reqwest = { version = "0.13.3", features = ["json"] }
 stellar-strkey = "0.0.10"
 

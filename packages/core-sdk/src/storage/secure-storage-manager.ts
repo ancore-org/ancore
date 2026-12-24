@@ -1,3 +1,4 @@
+import { InvalidPasswordError } from '../errors';
 import {
   ENCRYPTION_PAYLOAD_VERSION_V1,
   ENCRYPTION_PAYLOAD_VERSION_V2,
@@ -17,6 +18,12 @@ import {
 const MASTER_SALT_STORAGE_KEY = 'master_salt';
 const VERIFICATION_PAYLOAD_STORAGE_KEY = 'verification_payload';
 const DEFAULT_DATA_KEYS = ['account', 'sessionKeys', 'recentRecipients'] as const;
+
+function assertValidPassword(password: unknown, label: string): asserts password is string {
+  if (typeof password !== 'string' || password.length === 0) {
+    throw new InvalidPasswordError(`${label} must be a non-empty string`);
+  }
+}
 
 function toArrayBufferView(value: Uint8Array): Uint8Array<ArrayBuffer> {
   const normalized = new Uint8Array(new ArrayBuffer(value.byteLength));
@@ -47,6 +54,12 @@ function base64ToBuffer(base64: string): ArrayBuffer {
   return bytes.buffer;
 }
 
+/**
+ * Rejects anything but a non-empty string before it reaches key derivation.
+ * PBKDF2 happily derives a key from `''`, which would let `unlock` create a
+ * vault protected by an empty password; the encryption modules already refuse
+ * one, and the manager must agree with them (#1803).
+ */
 function isLegacyStorageAdapter(
   storage: PlatformStorageAdapter | StorageAdapter
 ): storage is StorageAdapter {
@@ -198,8 +211,13 @@ export class SecureStorageManager {
    * On subsequent runs, verifies the password against the stored verification payload.
    * @param password - The user's password
    * @returns true if unlock succeeds, false if password is incorrect
+   * @throws {InvalidPasswordError} If `password` is not a non-empty string. The
+   *   check runs first, so no vault is created and an unlocked manager is not
+   *   touched.
    */
   public async unlock(password: string): Promise<boolean> {
+    assertValidPassword(password, 'Password');
+
     // Already unlocked — refresh activity timer
     if (this.encryptionKey) {
       this.touch();
@@ -655,6 +673,9 @@ export class SecureStorageManager {
    *   defaults, for adapter-specific data saved via `saveItem`
    * @returns true if the password was changed, false if `currentPassword` is
    *   incorrect or no vault exists
+   * @throws {InvalidPasswordError} If either password is not a non-empty
+   *   string. The check runs before anything else, so the vault and the
+   *   manager's lock state are left untouched.
    * @throws Error if a stored payload cannot be decrypted with the verified
    *   password, which would otherwise silently drop data
    *
@@ -671,6 +692,9 @@ export class SecureStorageManager {
     newPassword: string,
     additionalKeys: string[] = []
   ): Promise<boolean> {
+    assertValidPassword(currentPassword, 'Current password');
+    assertValidPassword(newPassword, 'New password');
+
     const masterSalt = await this.loadMasterSalt();
     if (!masterSalt) {
       // No vault to re-key.

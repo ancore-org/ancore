@@ -48,6 +48,9 @@ describe('wallet-shared / networks (#1450, #1452)', () => {
     expect(() => getNetworkConfig('unknown-network' as StellarNetwork)).toThrow(
       'Unknown network: unknown-network'
     );
+    expect(() => getNetworkConfig('constructor' as StellarNetwork)).toThrow(
+      'Unknown network: constructor'
+    );
   });
 
   it('rejects Object.prototype property names in getNetworkConfig (#1809)', () => {
@@ -79,16 +82,28 @@ describe('wallet-shared / networks (#1450, #1452)', () => {
 
   it('rejects non-http(s) and malformed override URLs in resolveNetworkEndpoint (#1809)', () => {
     expect(() => resolveNetworkEndpoint('testnet', 'rpc', 'javascript:alert(1)')).toThrow(
-      'Unsupported override URL protocol: javascript:'
+      'Unsupported network endpoint override URL: javascript:alert(1)'
     );
     expect(() => resolveNetworkEndpoint('testnet', 'horizon', 'file:///etc/passwd')).toThrow(
-      'Unsupported override URL protocol: file:'
+      'Unsupported network endpoint override URL: file:///etc/passwd'
     );
     expect(() => resolveNetworkEndpoint('testnet', 'rpc', 'data:text/plain,hello')).toThrow(
-      'Unsupported override URL protocol: data:'
+      'Unsupported network endpoint override URL: data:text/plain,hello'
     );
     expect(() => resolveNetworkEndpoint('testnet', 'rpc', 'not-a-valid-url')).toThrow(
-      'Invalid override URL: not-a-valid-url'
+      'Invalid network endpoint override URL: not-a-valid-url'
+    );
+  });
+
+  it('rejects endpoint overrides that are not http or https URLs', () => {
+    expect(() => resolveNetworkEndpoint('testnet', 'rpc', 'javascript:alert(1)')).toThrow(
+      'Unsupported network endpoint override URL: javascript:alert(1)'
+    );
+    expect(() => resolveNetworkEndpoint('mainnet', 'horizon', 'file:///tmp/horizon')).toThrow(
+      'Unsupported network endpoint override URL: file:///tmp/horizon'
+    );
+    expect(() => resolveNetworkEndpoint('testnet', 'rpc', 'not-a-url')).toThrow(
+      'Invalid network endpoint override URL: not-a-url'
     );
   });
 

@@ -5,21 +5,30 @@ import {
   useScheduledTransfers,
   type CreateScheduledTransferForm,
 } from '../hooks/useScheduledTransfers';
-import { useAccountState } from '../hooks/useAccountState';
-import { useWalletConnection } from '../hooks/useWalletConnection';
+import { useActiveAddress } from '../hooks/useActiveAddress';
 import { SCHEDULE_FREQUENCY_OPTIONS } from '../services/scheduler-client';
 import { ExecutionLogPanel } from '../components/ExecutionLogPanel';
 
-function defaultStartAt(): string {
-  const date = new Date(Date.now() + 60 * 60 * 1000);
+function padTwo(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+function formatLocalDateTime(date: Date): string {
+  return [
+    `${date.getFullYear()}-${padTwo(date.getMonth() + 1)}-${padTwo(date.getDate())}`,
+    `${padTwo(date.getHours())}:${padTwo(date.getMinutes())}`,
+  ].join('T');
+}
+
+export function defaultStartAt(now: number = Date.now()): string {
+  const date = new Date(now + 60 * 60 * 1000);
   date.setSeconds(0, 0);
-  return date.toISOString().slice(0, 16);
+  return formatLocalDateTime(date);
 }
 
 export function ScheduledTransfersPage() {
-  const { currentAccount } = useAccountState();
-  const wallet = useWalletConnection();
-  const accountAddress = wallet.smartAccountId || currentAccount?.address;
+  const { address } = useActiveAddress();
+  const accountAddress = address || undefined;
 
   const {
     transfers,
@@ -39,12 +48,19 @@ export function ScheduledTransfersPage() {
     startAt: defaultStartAt(),
   });
   const [approved, setApproved] = useState(false);
+  const [validationError, setValidationError] = useState<string | null>(null);
 
   const onSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!approved) {
       return;
     }
+    const startAt = new Date(form.startAt);
+    if (Number.isNaN(startAt.getTime()) || startAt.getTime() <= Date.now()) {
+      setValidationError('Start time must be in the future.');
+      return;
+    }
+    setValidationError(null);
     await createTransfer(form);
     setForm({ to: '', amount: '', frequency: 'once', startAt: defaultStartAt() });
     setApproved(false);
@@ -148,6 +164,11 @@ export function ScheduledTransfersPage() {
               </Button>
             </div>
           </form>
+          {validationError && (
+            <p role="alert" className="mt-3 text-sm text-destructive">
+              {validationError}
+            </p>
+          )}
           {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
         </CardContent>
       </Card>

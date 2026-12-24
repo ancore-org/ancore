@@ -171,10 +171,21 @@ export function validateRecipientAddress(value: string): string | undefined {
   return undefined;
 }
 
+export interface ValidateAmountOptions {
+  asset?: string;
+  fee?: number | string;
+  reserve?: number;
+}
+
 export function validateAmount(
   value: string,
   balance: number,
-  assetDecimals: number = 7
+  assetDecimals: number = 7,
+<<<<<<< HEAD
+  assetCode: string = 'XLM'
+=======
+  options: ValidateAmountOptions = {}
+>>>>>>> origin/main
 ): string | undefined {
   const parsed = amountSchema.safeParse(value);
 
@@ -191,6 +202,35 @@ export function validateAmount(
 
   if (numeric > balance) {
     return 'Insufficient balance';
+  }
+
+<<<<<<< HEAD
+  if (assetCode === 'XLM') {
+    const spendable = computeMaxSendable({
+      balance,
+      fee: DEFAULT_SEND_FEE,
+      reserve: BASE_SEND_RESERVE,
+      asset: 'XLM',
+      assetDecimals,
+    });
+
+    if (numeric > spendable) {
+      return 'Amount leaves less than the minimum reserve';
+    }
+=======
+  const spendable = Number(
+    computeMaxSendable({
+      balance,
+      fee: options.fee ?? DEFAULT_SEND_FEE,
+      reserve: options.reserve,
+      asset: options.asset ?? 'XLM',
+      assetDecimals,
+    })
+  );
+
+  if (numeric > spendable) {
+    return 'Amount leaves less than the minimum reserve';
+>>>>>>> origin/main
   }
 
   return undefined;
@@ -271,7 +311,14 @@ export function useSendTransaction(options: UseSendTransactionOptions = {}) {
       const nextErrors: ValidationErrors = {
         to: validateRecipientAddress(values.to),
         handle: undefined,
-        amount: validateAmount(values.amount, balance, assetDecimals),
+<<<<<<< HEAD
+        amount: validateAmount(values.amount, balance, assetDecimals, assetCode),
+=======
+        amount: validateAmount(values.amount, balance, assetDecimals, {
+          asset: assetCode,
+          fee: DEFAULT_SEND_FEE,
+        }),
+>>>>>>> origin/main
         note: values.note ? validateTransferNote(values.note) : undefined,
       };
 

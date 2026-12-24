@@ -46,10 +46,15 @@ export function useContacts(): UseContactsReturn {
 
   const addContact = useCallback((payload: ContactPayload): Contact => {
     setError(null);
-    const { updated, contact } = storageAddContact(loadContacts(), payload);
-    saveContacts(updated);
-    setContacts(updated);
-    return contact;
+    try {
+      const { updated, contact } = storageAddContact(loadContacts(), payload);
+      saveContacts(updated);
+      setContacts(updated);
+      return contact;
+    } catch (err) {
+      setError(err instanceof Error ? err : new Error(String(err)));
+      throw err;
+    }
   }, []);
 
   const updateContact = useCallback(

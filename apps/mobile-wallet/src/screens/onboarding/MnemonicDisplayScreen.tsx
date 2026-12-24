@@ -18,11 +18,19 @@ export function MnemonicDisplayScreen({
 }: Props) {
   const words = mnemonic.split(' ');
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
 
   const handleCopy = useCallback(async () => {
-    await copySecure(mnemonic);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    setCopyError(null);
+    setCopied(false);
+    try {
+      await copySecure(mnemonic);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+      setCopyError('Unable to copy recovery phrase. Please try again.');
+    }
   }, [mnemonic]);
 
   return (
@@ -55,6 +63,12 @@ export function MnemonicDisplayScreen({
       >
         {copied ? '✓ Copied!' : 'Copy to clipboard'}
       </button>
+
+      {copyError ? (
+        <p role="alert" className="mt-2 text-sm text-red-600">
+          {copyError}
+        </p>
+      ) : null}
 
       <div className="flex gap-3">
         <button onClick={onBack} type="button">

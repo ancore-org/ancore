@@ -85,35 +85,43 @@ describe('wallet-api public methods', () => {
     expect(sendExternalRequest).toHaveBeenCalledWith(ExternalApiMethod.IS_CONNECTED, {}, 500);
   });
 
-  it('isConnected returns false on bridge timeout (missing extension)', async () => {
-    sendExternalRequest.mockRejectedValue(new WalletTimeoutError(500));
+  it('isConnected returns false on timeout (missing extension)', async () => {
+    sendExternalRequest.mockRejectedValue(new WalletTimeoutError('Request timed out after 500ms'));
     await expect(isConnected()).resolves.toBe(false);
   });
 
-  it('isConnected rethrows background errors containing "timed out"', async () => {
-    sendExternalRequest.mockRejectedValue(new WalletApiError('relayer timed out'));
-    await expect(isConnected()).rejects.toThrow(WalletApiError);
-    await expect(isConnected()).rejects.toThrow('relayer timed out');
-  });
-
-  it('getAddress throws WalletNotInstalledError on bridge timeout', async () => {
-    sendExternalRequest.mockRejectedValue(new WalletTimeoutError(500));
+  it('getAddress throws WalletNotInstalledError on timeout', async () => {
+    sendExternalRequest.mockRejectedValue(new WalletTimeoutError('Request timed out after 500ms'));
     await expect(getAddress()).rejects.toThrow(WalletNotInstalledError);
   });
 
-  it('getAddress rethrows background "timed out" as WalletApiError (#1811)', async () => {
+  it('getAddress rethrows background errors that mention timed out without treating them as missing extension', async () => {
     sendExternalRequest.mockRejectedValue(new WalletApiError('relayer timed out'));
 
     let caught: unknown;
     try {
       await getAddress();
-    } catch (err) {
-      caught = err;
+    } catch (error) {
+      caught = error;
     }
 
     expect(caught).toBeInstanceOf(WalletApiError);
     expect(caught).not.toBeInstanceOf(WalletNotInstalledError);
-    expect((caught as Error).message).toBe('relayer timed out');
+    expect(caught).toMatchObject({ message: 'relayer timed out' });
+  });
+
+  it('isConnected rethrows background errors that mention timed out instead of returning false', async () => {
+    sendExternalRequest.mockRejectedValue(new WalletApiError('relayer timed out'));
+
+    let caught: unknown;
+    try {
+      await isConnected();
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(WalletApiError);
+    expect(caught).toMatchObject({ message: 'relayer timed out' });
   });
 
   it('requestSessionKey forwards policy to the extension bridge', async () => {

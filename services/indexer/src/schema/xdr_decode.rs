@@ -20,7 +20,7 @@
 //!      isn't fatal, it's a data-quality signal" posture in this file —
 //!      see `EventKind::Unknown`.
 
-use stellar_xdr::curr::{Limited, Limits, ReadXdr, ScVal};
+use stellar_xdr::{Limited, Limits, ReadXdr, ScVal};
 
 /// Maximum SCVal we'll attempt to decode — event topics are short
 /// discriminants, not payloads; anything past a few hundred bytes of XDR is
@@ -62,7 +62,7 @@ fn base64_decode(input: &str) -> Result<Vec<u8>, base64::DecodeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use stellar_xdr::curr::{ScString, ScSymbol, StringM, WriteXdr};
+    use stellar_xdr::{ScString, ScSymbol, StringM, WriteXdr};
 
     fn encode(val: &ScVal) -> String {
         use base64::Engine;

@@ -159,6 +159,23 @@ describe('Dashboard', () => {
     expect(mockUseIndexerActivity).toHaveBeenCalledWith(CONNECTED_ADDRESS);
   });
 
+  it('queries all three data sources with the header switcher account even when a wallet is connected (#1937)', () => {
+    mockUseAccountState.mockReturnValue({
+      accounts: [{ address: SELECTED_ADDRESS, balance: 250, status: 'active' }],
+      currentAccount: { address: SELECTED_ADDRESS, balance: 250, status: 'active' },
+      setCurrentAccount: vi.fn(),
+      loading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    render(<Dashboard />);
+
+    expect(mockUseAccountData).toHaveBeenCalledWith(SELECTED_ADDRESS);
+    expect(mockUseAccountOverview).toHaveBeenCalledWith(SELECTED_ADDRESS);
+    expect(mockUseIndexerActivity).toHaveBeenCalledWith(SELECTED_ADDRESS);
+  });
+
   it('never queries a placeholder address', () => {
     render(<Dashboard />);
 
@@ -255,5 +272,82 @@ describe('Dashboard', () => {
 
     expect(screen.getByText(/Install the Ancore browser extension/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Connect wallet' })).not.toBeInTheDocument();
+  });
+
+  it('keeps existing transactions visible while loading the next page', () => {
+    const transactions = [
+      {
+        id: 'tx-1',
+        type: 'send',
+        amount: 12.5,
+        timestamp: new Date('2026-04-24T10:00:00Z'),
+        status: 'confirmed',
+        counterparty: 'GRECIPIENT123',
+      },
+    ];
+    mockUseIndexerActivity.mockReturnValue({
+      items: transactions,
+      loading: true,
+      error: null,
+      loadMore: vi.fn(),
+      hasMore: true,
+    });
+
+    render(<Dashboard />);
+
+    expect(screen.getByText('Transaction List')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Loading...' })).toBeDisabled();
+    expect(screen.queryByText('Loading Dashboard')).not.toBeInTheDocument();
+  });
+
+  it('shows a load-more error inline with retry and keeps rows visible', async () => {
+    const user = userEvent.setup();
+    const loadMore = vi.fn().mockResolvedValue(undefined);
+    const transactions = [
+      {
+        id: 'tx-1',
+        type: 'send',
+        amount: 12.5,
+        timestamp: new Date('2026-04-24T10:00:00Z'),
+        status: 'confirmed',
+        counterparty: 'GRECIPIENT123',
+      },
+    ];
+    mockUseIndexerActivity.mockReturnValue({
+      items: transactions,
+      loading: false,
+      error: new Error('Failed to fetch transactions: Internal Server Error'),
+      loadMore,
+      hasMore: true,
+    });
+
+    render(<Dashboard />);
+
+    expect(screen.getByText('Transaction List')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load more transactions');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Failed to fetch transactions: Internal Server Error'
+    );
+    expect(screen.queryByText(/^Error:/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(loadMore).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the full-page error when the first transactions load fails', () => {
+    mockUseIndexerActivity.mockReturnValue({
+      items: [],
+      loading: false,
+      error: new Error('Failed to fetch transactions: Internal Server Error'),
+      loadMore: vi.fn(),
+      hasMore: false,
+    });
+
+    render(<Dashboard />);
+
+    expect(
+      screen.getByText(/Error: Failed to fetch transactions: Internal Server Error/)
+    ).toBeInTheDocument();
+    expect(screen.queryByText('Transaction List')).not.toBeInTheDocument();
   });
 });

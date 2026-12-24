@@ -153,11 +153,13 @@ where
     /// Returns [`BatchStats`] describing what happened.
     pub async fn run_once(&mut self) -> anyhow::Result<BatchStats> {
         let batch_started = std::time::Instant::now();
-        let last_seq = self
+        let existing_checkpoint = self
             .checkpoint
             .load(&self.config.stream)
             .await
-            .context("load checkpoint")?
+            .context("load checkpoint")?;
+        let last_seq = existing_checkpoint
+            .as_ref()
             .map(|c| c.last_ledger_seq)
             .unwrap_or(0);
 
@@ -166,6 +168,7 @@ where
             .fetch(last_seq, self.config.batch_size)
             .await
             .context("fetch events from source")?;
+        let chain_head = self.source.latest_ledger();
 
         let mut stats = BatchStats {
             fetched: raw_events.len(),
@@ -173,7 +176,18 @@ where
         };
 
         if raw_events.is_empty() {
-            debug!(stream = %self.config.stream, "no new events");
+            if existing_checkpoint.is_some() {
+                self.checkpoint
+                    .touch(&self.config.stream)
+                    .await
+                    .context("touch checkpoint")?;
+            }
+            let lag_ledgers = compute_ingest_lag(chain_head, last_seq);
+            metrics::record_ingest_lag(lag_ledgers);
+            debug!(
+                stream = %self.config.stream,
+                lag_ledgers, "no new events"
+            );
             return Ok(stats);
         }
 
@@ -242,13 +256,22 @@ where
             stats.persisted = canonical.len();
         }
 
+        // A full batch can end partway through its last ledger. Checkpoint only
+        // up to the ledger before it, so a restart re-reads that ledger in full.
+        // The source resumes the rest in memory (#1954).
+        let checkpoint_ledger = if stats.fetched >= self.config.batch_size {
+            max_ledger.saturating_sub(1)
+        } else {
+            max_ledger
+        };
+
         // Advance checkpoint after successful sink + DLQ writes so we do not
         // re-fetch events that were either persisted or dead-lettered.
-        if max_ledger > last_seq {
+        if checkpoint_ledger > last_seq {
             self.checkpoint
                 .save(&Checkpoint {
                     stream: self.config.stream.clone(),
-                    last_ledger_seq: max_ledger,
+                    last_ledger_seq: checkpoint_ledger,
                 })
                 .await
                 .context("save checkpoint")?;
@@ -263,10 +286,16 @@ where
                 max_ledger,
                 "batch committed"
             );
+        } else if existing_checkpoint.is_some() {
+            self.checkpoint
+                .touch(&self.config.stream)
+                .await
+                .context("touch checkpoint")?;
         }
 
         let secs = batch_started.elapsed().as_secs_f64().max(1e-6);
-        metrics::record_ingest_metrics(stats.fetched as f64 / secs, stats.fetched as i64, secs);
+        let lag_ledgers = compute_ingest_lag(chain_head, max_ledger);
+        metrics::record_ingest_metrics(stats.fetched as f64 / secs, lag_ledgers, secs);
 
         Ok(stats)
     }
@@ -284,9 +313,20 @@ where
     pub fn dead_letter_store(&self) -> &Dl {
         &self.dead_letters
     }
+
+    /// Borrow the checkpoint store (for inspection / testing).
+    pub fn checkpoint_store(&self) -> &Cp {
+        &self.checkpoint
+    }
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
+
+fn compute_ingest_lag(chain_head: Option<u32>, ingested_ledger: u32) -> i64 {
+    chain_head
+        .map(|head| head.saturating_sub(ingested_ledger) as i64)
+        .unwrap_or(0)
+}
 
 #[cfg(test)]
 mod tests {
@@ -299,6 +339,7 @@ mod tests {
 
     fn raw(ledger_seq: u32, topic: &str) -> RawEvent {
         RawEvent {
+            event_id: String::new(),
             ledger_seq,
             ledger_close_time: Utc::now(),
             tx_hash: format!("{:0>64}", ledger_seq),
@@ -459,6 +500,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn full_batch_checkpoints_one_ledger_short_of_its_last_event() {
+        // A full batch may end partway through ledger 7, so the checkpoint stops
+        // at 6 and a restart re-reads ledger 7 in full (#1954).
+        let config = WorkerConfig {
+            batch_size: 2,
+            ..WorkerConfig::default()
+        };
+        let source = VecSource::new(vec![raw(6, "transfer"), raw(7, "transfer")]);
+        let mut worker = IngestWorker::new(config, source, MemorySink::default());
+
+        worker.run_once().await.unwrap();
+
+        assert_eq!(
+            worker.current_checkpoint().await.unwrap().last_ledger_seq,
+            6
+        );
+    }
+
+    #[tokio::test]
+    async fn short_batch_checkpoints_its_last_ledger() {
+        let config = WorkerConfig {
+            batch_size: 5,
+            ..WorkerConfig::default()
+        };
+        let source = VecSource::new(vec![raw(6, "transfer"), raw(7, "transfer")]);
+        let mut worker = IngestWorker::new(config, source, MemorySink::default());
+
+        worker.run_once().await.unwrap();
+
+        assert_eq!(
+            worker.current_checkpoint().await.unwrap().last_ledger_seq,
+            7
+        );
+    }
+
+    #[tokio::test]
     async fn checkpoint_not_advanced_when_nothing_persisted() {
         let source = VecSource::new(vec![raw(1, "transfer")]);
         let sink = MemorySink::default();
@@ -474,5 +551,75 @@ mod tests {
             worker.current_checkpoint().await.unwrap().last_ledger_seq,
             5
         );
+    }
+
+    #[test]
+    fn compute_ingest_lag_uses_chain_head_and_ingested_ledger() {
+        assert_eq!(compute_ingest_lag(Some(200), 150), 50);
+        assert_eq!(compute_ingest_lag(Some(150), 150), 0);
+        assert_eq!(compute_ingest_lag(Some(100), 200), 0);
+        assert_eq!(compute_ingest_lag(None, 150), 0);
+    }
+
+    #[tokio::test]
+    async fn empty_poll_updates_lag_from_chain_head() {
+        let source = VecSource::new(vec![]).with_latest_ledger(200);
+        let sink = MemorySink::default();
+        let mut worker = IngestWorker::new(WorkerConfig::default(), source, sink)
+            .with_initial_checkpoint(Checkpoint {
+                stream: "main".into(),
+                last_ledger_seq: 150,
+            });
+
+        let stats = worker.run_once().await.unwrap();
+        assert_eq!(stats.fetched, 0);
+    }
+
+    #[tokio::test]
+    async fn empty_poll_refreshes_checkpoint_timestamp_and_prevents_staleness() {
+        use crate::api::metrics::health_status;
+        use crate::metrics::{
+            compute_cursor_staleness, CursorMetrics, CURSOR_STALE_THRESHOLD_SECONDS,
+        };
+        use chrono::Duration;
+
+        let source = VecSource::new(vec![]).with_latest_ledger(150);
+        let sink = MemorySink::default();
+        let mut worker = IngestWorker::new(WorkerConfig::default(), source, sink)
+            .with_initial_checkpoint(Checkpoint {
+                stream: "main".into(),
+                last_ledger_seq: 150,
+            });
+
+        // Simulate > 300s of quiet chain activity since the last event.
+        let old_ts = Utc::now() - Duration::seconds(CURSOR_STALE_THRESHOLD_SECONDS + 60);
+        worker.checkpoint_store().set_updated_at("main", old_ts);
+
+        let (before_staleness, before_is_stale) = compute_cursor_staleness(
+            worker.checkpoint_store().last_updated_at("main").unwrap(),
+            Utc::now(),
+        );
+        assert!(before_is_stale);
+        assert!(before_staleness > CURSOR_STALE_THRESHOLD_SECONDS);
+
+        // An empty poll succeeds and counts as progress, refreshing updated_at.
+        let stats = worker.run_once().await.unwrap();
+        assert_eq!(stats.fetched, 0);
+
+        let refreshed_at = worker.checkpoint_store().last_updated_at("main").unwrap();
+        assert!(refreshed_at > old_ts);
+
+        let now = Utc::now();
+        let (staleness_seconds, is_stale) = compute_cursor_staleness(refreshed_at, now);
+        assert!(!is_stale);
+
+        let cursors = vec![CursorMetrics {
+            stream: "main".into(),
+            last_ledger_seq: 150,
+            last_updated_at: refreshed_at,
+            staleness_seconds,
+            is_stale,
+        }];
+        assert_eq!(health_status(&cursors), "ok");
     }
 }

@@ -18,7 +18,10 @@ interface IndexerStatementRow {
   timestamp: string;
   counterparty?: string | null;
   amount?: string | null;
+  /** Legacy raw asset string; newer indexer responses use asset_code/asset_issuer. */
   asset?: string | null;
+  asset_code?: string | null;
+  asset_issuer?: string | null;
   status?: string | null;
   memo_or_reference?: string | null;
   memoOrReference?: string | null;
@@ -58,13 +61,18 @@ function normalizeStatus(value: string | undefined): StatementRow['status'] {
   return 'unknown';
 }
 
+function formatStatementAsset(row: IndexerStatementRow): string {
+  const code = row.asset_code ?? row.asset ?? 'XLM';
+  return row.asset_issuer ? `${code}:${row.asset_issuer}` : code;
+}
+
 function indexerRowToStatementRow(row: IndexerStatementRow): StatementRow {
   return {
     id: row.id,
     timestamp: row.timestamp,
     counterparty: row.counterparty ?? '—',
-    amount: row.amount ?? '0',
-    asset: row.asset ?? 'XLM',
+    amount: row.amount ?? '',
+    asset: formatStatementAsset(row),
     status: normalizeStatus(row.status ?? undefined),
     memoOrReference: row.memoOrReference ?? row.memo_or_reference ?? '',
   };

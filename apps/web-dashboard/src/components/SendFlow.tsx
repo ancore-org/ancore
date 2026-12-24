@@ -13,7 +13,11 @@ import { validateTransferPolicy } from '@ancore/types';
 import type { TransferPolicy } from '@ancore/types';
 import type { Transaction, SignMethod } from '../types/dashboard';
 import type { SendStrategy } from '../services/send-service';
-import { useSendTransaction } from '../hooks/useSendTransaction';
+import {
+  getExplorerTxUrl,
+  useSendTransaction,
+  type SendNetwork,
+} from '../hooks/useSendTransaction';
 import { useSendFeeEstimate } from '../hooks/useSendFeeEstimate';
 import { useWalletConnection } from '../hooks/useWalletConnection';
 
@@ -24,6 +28,7 @@ import { env } from '../lib/env';
 // ---------------------------------------------------------------------------
 
 const DEMO_MODE = env.VITE_DEMO_MODE === 'true';
+const SEND_NETWORK: SendNetwork = 'testnet';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -302,8 +307,10 @@ export const SendFlow: React.FC = () => {
   const send = useSendTransaction({
     sendStrategy,
     demoMode: DEMO_MODE,
-    network: 'testnet',
+    network: SEND_NETWORK,
   });
+  const explorerHash = send.optimisticTransaction?.hash;
+  const explorerUrl = explorerHash ? getExplorerTxUrl(explorerHash, SEND_NETWORK) : null;
 
   // Policy validation on amount change
   const handleAmountChange = useCallback(
@@ -417,16 +424,21 @@ export const SendFlow: React.FC = () => {
                 <p className="text-sm text-green-700 mt-1">
                   Your transfer has been confirmed on-chain.
                 </p>
-                {send.optimisticTransaction.hash && (
-                  <a
-                    href={`https://stellar.expert/explorer/testnet/tx/${send.optimisticTransaction.hash}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-xs text-green-600 underline inline-flex items-center gap-1 mt-1"
-                  >
-                    View on explorer <ExternalLink className="w-3 h-3" />
-                  </a>
-                )}
+                {explorerHash &&
+                  (explorerUrl ? (
+                    <a
+                      href={explorerUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-xs text-green-600 underline inline-flex items-center gap-1 mt-1"
+                    >
+                      View on explorer <ExternalLink className="w-3 h-3" />
+                    </a>
+                  ) : (
+                    <span className="text-xs text-green-700 mt-1 inline-block">
+                      {explorerHash.slice(0, 16)}…
+                    </span>
+                  ))}
               </div>
             </div>
           )}

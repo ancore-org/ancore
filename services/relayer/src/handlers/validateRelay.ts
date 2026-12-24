@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import type { RelayServiceContract } from '../types';
 import type { RelayValidateRequest } from '../types';
+import { RelayErrorCodes } from '../types';
 import { redactSessionKey, type Logger } from '../logging';
 import type { LoggedRequest } from '../middleware/requestLogger';
 import { sanitizeErrorMessage } from '../utils/errorSanitizer';
@@ -60,6 +61,11 @@ export function createValidateRelayHandler(relayService: RelayServiceContract) {
       );
     }
 
-    res.status(result.valid ? 200 : 422).json(result);
+    const statusCode = result.valid
+      ? 200
+      : result.error?.code === RelayErrorCodes.INTERNAL_ERROR
+        ? 500
+        : 422;
+    res.status(statusCode).json(result);
   };
 }

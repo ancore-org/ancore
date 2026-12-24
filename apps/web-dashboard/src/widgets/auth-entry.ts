@@ -38,8 +38,8 @@ export function buildAuthEntryPayload(input: AuthEntryPayloadInput): AuthEntryPa
   }
 
   if (input.expiration !== undefined) {
-    // Keep validation deterministic in tests; reject only clearly-invalid epochs.
-    if (input.expiration < 1_000_000_000) {
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    if (input.expiration <= nowSeconds) {
       throw new Error('expiration must be in the future');
     }
   }

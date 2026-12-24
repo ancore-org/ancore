@@ -3,9 +3,14 @@
  * Tests XDR encoding, contract execution, and error mapping.
  */
 
-import { xdr, nativeToScVal } from '@stellar/stellar-sdk';
+import { Address, xdr, nativeToScVal } from '@stellar/stellar-sdk';
 import { AccountContract } from '../account-contract';
-import { encodeContractArgs, parseExecuteResult } from '../execute';
+import {
+  EXECUTE_SIGNING_DOMAIN_TAG,
+  buildExecuteSigningPayload,
+  encodeContractArgs,
+  parseExecuteResult,
+} from '../execute';
 import { mapContractError } from '../errors';
 
 describe('execute integration', () => {
@@ -76,6 +81,60 @@ describe('execute integration', () => {
       const invalidScVal = {} as unknown as xdr.ScVal;
 
       expect(() => parseExecuteResult(invalidScVal)).toThrow(/Failed to parse contract result/);
+    });
+  });
+
+  describe('buildExecuteSigningPayload', () => {
+    const target = 'GAHG263T37V5SGDTTQSN4PFFBKP5P7PRV6V4GERDJETX7U6APOX67O6Y';
+
+    it('encodes account address, domain tag, target, function, args, and nonce in order', () => {
+      const args = [xdr.ScVal.scvVoid(), nativeToScVal(42)];
+      const payload = buildExecuteSigningPayload({
+        accountContract: contractId,
+        to: target,
+        functionName: 'transfer',
+        args,
+        nonce: 7,
+      });
+
+      const expected = Buffer.concat([
+        new Address(contractId).toScVal().toXDR(),
+        xdr.ScVal.scvSymbol(Buffer.from(EXECUTE_SIGNING_DOMAIN_TAG, 'utf8')).toXDR(),
+        new Address(target).toScVal().toXDR(),
+        xdr.ScVal.scvSymbol(Buffer.from('transfer', 'utf8')).toXDR(),
+        xdr.ScVal.scvVec(args).toXDR(),
+        xdr.ScVal.scvU64(new xdr.Uint64(BigInt(7))).toXDR(),
+      ]);
+
+      expect(payload.equals(expected)).toBe(true);
+      expect(payload.toString('hex')).toBe(
+        '00000012000000010000000000000000000000000000000000000000000000000000000000000001' +
+          '0000000f00000011616e636f72655f657865637574655f7631000000000000120000000000000000' +
+          '0e6d7b73dfebd918739c24de3ca50a9fd7fdf1afabc3122349277fd3c07bafef0000000f000000087' +
+          '472616e736665720000001000000001000000020000000100000005000000000000002a00000005' +
+          '0000000000000007'
+      );
+    });
+
+    it('produces a different payload for a different account contract', () => {
+      const otherContract = 'CABAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAEAQCAIBAFNSZ';
+      const args = [xdr.ScVal.scvVoid()];
+      const payloadA = buildExecuteSigningPayload({
+        accountContract: contractId,
+        to: target,
+        functionName: 'transfer',
+        args,
+        nonce: 7,
+      });
+      const payloadB = buildExecuteSigningPayload({
+        accountContract: otherContract,
+        to: target,
+        functionName: 'transfer',
+        args,
+        nonce: 7,
+      });
+
+      expect(payloadA.equals(payloadB)).toBe(false);
     });
   });
 

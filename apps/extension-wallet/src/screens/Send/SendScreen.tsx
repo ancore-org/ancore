@@ -176,7 +176,12 @@ export function SendScreen({
   }
 
   if (send.step === 'status' && send.txId) {
-    return <StatusScreen txId={send.txId} status={send.status} />;
+    const feeNetwork = send.tx?.fee?.network;
+    const statusNetwork =
+      feeNetwork === 'mainnet' || feeNetwork === 'testnet' || feeNetwork === 'futurenet'
+        ? feeNetwork
+        : activeNetwork;
+    return <StatusScreen txId={send.txId} status={send.status} network={statusNetwork} />;
   }
 
   return (
