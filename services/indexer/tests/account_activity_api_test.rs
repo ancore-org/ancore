@@ -727,3 +727,65 @@ async fn integration_test_filter_by_operation_type() {
     assert_eq!(json_invoke["data"].as_array().unwrap().len(), 1);
     assert_eq!(json_invoke["data"][0]["activity_type"], "invoke");
 }
+
+#[tokio::test]
+#[ignore]
+async fn integration_test_cursor_after_valid_returns_200_with_next_page() {
+    let (app, pool) = setup_test_app().await;
+
+    let account_id = "GBBM6BKZPEHWYO3E3YKREDPQXMS4VK35YLNU7NFBRI26RAN7GI5POFBB";
+    let base_time = chrono::Utc
+        .with_ymd_and_hms(2024, 1, 15, 10, 30, 0)
+        .unwrap();
+
+    // Seed 15 records so that two pages are available.
+    for i in 0..15 {
+        insert_test_activity(
+            &pool,
+            account_id,
+            "payment",
+            1000 + i,
+            base_time + chrono::Duration::seconds(i),
+        )
+        .await;
+    }
+
+    // Page 1
+    let response1 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&format!(
+                    "/api/v1/accounts/{}/activity?limit=10",
+                    account_id
+                ))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response1.status(), StatusCode::OK);
+    let body1 = response_body_bytes(response1).await;
+    let json1: serde_json::Value = serde_json::from_slice(&body1).unwrap();
+    assert_eq!(json1["data"].as_array().unwrap().len(), 10);
+    let next_cursor = json1["pagination"]["next_cursor"]
+        .as_str()
+        .expect("expected next_cursor on first page")
+        .to_string();
+
+    // Page 2 with a valid cursor: must not fail with 500 (timestamptz binding).
+    let uri2 = format!(
+        "/api/v1/accounts/{}/activity?limit=10&cursor_after={}",
+        account_id, next_cursor
+    );
+    let response2 = app
+        .oneshot(Request::builder().uri(&uri2).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(response2.status(), StatusCode::OK);
+    let body2 = response_body_bytes(response2).await;
+    let json2: serde_json::Value = serde_json::from_slice(&body2).unwrap();
+    assert_eq!(json2["data"].as_array().unwrap().len(), 5);
+}
