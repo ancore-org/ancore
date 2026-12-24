@@ -2,7 +2,7 @@ use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use lru::LruCache;
 use serde::{Deserialize, Serialize};
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder, Row};
 use std::num::NonZeroUsize;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -52,6 +52,24 @@ pub fn normalize_asset(asset: Option<&str>) -> (Option<String>, Option<String>) 
                 (Some(s.to_string()), None)
             }
         }
+    }
+}
+
+/// Push the normalized asset filter onto an activity query.
+///
+/// The filter accepts the same shapes as [`normalize_asset`]: a bare code
+/// (`USDC`, `XLM`), `native`, or the canonical `CODE:ISSUER` form. Matching on
+/// `asset_code`/`asset_issuer` (the columns written on insert) makes
+/// `?asset=USDC` match `USDC:G...` rows and `?asset=XLM` match native rows.
+fn push_asset_filter(query: &mut QueryBuilder<Postgres>, asset: &str) {
+    let (asset_code, asset_issuer) = normalize_asset(Some(asset));
+    if let Some(code) = asset_code {
+        query.push(" AND asset_code = ");
+        query.push_bind(code);
+    }
+    if let Some(issuer) = asset_issuer {
+        query.push(" AND asset_issuer = ");
+        query.push_bind(issuer);
     }
 }
 
@@ -395,13 +413,8 @@ pub async fn get_account_activity(
     // Apply cursor condition (keyset pagination)
     if let Some(ref decoded) = decoded_after {
         query.push(" AND (created_at, id) < (");
-<<<<<<< HEAD
-        query.push_bind(decoded.t.clone());
-        query.push("::timestamptz, ");
-=======
         query.push_bind(parse_cursor_timestamp(&decoded.t)?);
         query.push(", ");
->>>>>>> origin/main
         query.push_bind(
             Uuid::parse_str(&decoded.i)
                 .map_err(|_| ApiError::InvalidCursor("Invalid UUID in cursor".to_string()))?,
@@ -409,13 +422,8 @@ pub async fn get_account_activity(
         query.push(")");
     } else if let Some(ref decoded) = decoded_before {
         query.push(" AND (created_at, id) > (");
-<<<<<<< HEAD
-        query.push_bind(decoded.t.clone());
-        query.push("::timestamptz, ");
-=======
         query.push_bind(parse_cursor_timestamp(&decoded.t)?);
         query.push(", ");
->>>>>>> origin/main
         query.push_bind(
             Uuid::parse_str(&decoded.i)
                 .map_err(|_| ApiError::InvalidCursor("Invalid UUID in cursor".to_string()))?,
@@ -434,19 +442,7 @@ pub async fn get_account_activity(
     }
 
     if let Some(ref asset) = filter.asset {
-        let (asset_code, asset_issuer) = if asset == "native" {
-            ("XLM", None)
-        } else if let Some((code, issuer)) = asset.split_once(':') {
-            (code, Some(issuer))
-        } else {
-            (asset.as_str(), None)
-        };
-        query.push(" AND asset_code = ");
-        query.push_bind(asset_code);
-        if let Some(issuer) = asset_issuer {
-            query.push(" AND asset_issuer = ");
-            query.push_bind(issuer);
-        }
+        push_asset_filter(&mut query, asset);
     }
 
     if let Some(ref counterparty) = filter.counterparty {
@@ -474,13 +470,6 @@ pub async fn get_account_activity(
         query.push_bind(to_date);
     }
 
-<<<<<<< HEAD
-    // Order by and limit. For the `before` direction we query ascending so that
-    // the rows immediately preceding the cursor are selected, then reverse the
-    // page back into the canonical DESC order.
-    let is_before = decoded_before.is_some();
-    if is_before {
-=======
     // Backward pagination asks for rows newer than the cursor. Query them in
     // ascending order so LIMIT keeps the rows closest to the cursor, then
     // reverse the page back into descending order for the response.
@@ -488,7 +477,6 @@ pub async fn get_account_activity(
 
     // Order by and limit
     if is_backward {
->>>>>>> origin/main
         query.push(" ORDER BY created_at ASC, id ASC LIMIT ");
     } else {
         query.push(" ORDER BY created_at DESC, id DESC LIMIT ");
@@ -513,32 +501,6 @@ pub async fn get_account_activity(
         metadata: row.get("metadata"),
     };
 
-<<<<<<< HEAD
-    if has_next_page {
-        rows.truncate(effective_limit as usize);
-    }
-
-    let mut items: Vec<ActivityRecord> = rows.iter().map(map_row).collect();
-
-    if is_before {
-        items.reverse();
-    }
-
-    // Generate cursors
-    let next_cursor = has_next_page
-        .then(|| {
-            items
-                .last()
-                .map(|item| encode_cursor(item.created_at, item.id))
-        })
-        .flatten();
-
-    let prev_cursor = items
-        .first()
-        .map(|item| encode_cursor(item.created_at, item.id));
-
-    let has_previous_page = prev_cursor.is_some();
-=======
     let mapped_rows: Vec<ActivityRecord> = rows.iter().map(map_row).collect();
     let (items, has_next_page, next_cursor, has_previous_page, prev_cursor) = build_activity_page(
         mapped_rows,
@@ -546,7 +508,6 @@ pub async fn get_account_activity(
         is_backward,
         decoded_after.is_some(),
     );
->>>>>>> origin/main
 
     let result = PageResult {
         items,
@@ -730,6 +691,39 @@ mod tests {
         let (code, issuer) = normalize_asset(Some(asset));
         assert_eq!(code, Some("CODE".to_string()));
         assert_eq!(issuer, Some("ISSUER:EXTRA".to_string()));
+    }
+
+    // ── asset filter ──────────────────────────────────────────────────────────
+
+    fn asset_filter_sql(asset: &str) -> String {
+        let mut query = QueryBuilder::<Postgres>::new("SELECT 1 FROM account_activity WHERE 1 = 1");
+        push_asset_filter(&mut query, asset);
+        query.into_string()
+    }
+
+    #[test]
+    fn asset_filter_matches_normalized_code_for_bare_code() {
+        let sql = asset_filter_sql("USDC");
+        assert!(sql.contains("asset_code = $1"), "{sql}");
+        assert!(!sql.contains("asset_issuer"), "{sql}");
+        assert!(!sql.contains(" AND asset = "), "{sql}");
+    }
+
+    #[test]
+    fn asset_filter_matches_native_code_for_native_and_xlm() {
+        for asset in ["native", "XLM"] {
+            let sql = asset_filter_sql(asset);
+            assert!(sql.contains("asset_code = $1"), "{asset}: {sql}");
+            assert!(!sql.contains("asset_issuer"), "{asset}: {sql}");
+        }
+    }
+
+    #[test]
+    fn asset_filter_binds_code_and_issuer_for_canonical_form() {
+        let issuer = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN";
+        let sql = asset_filter_sql(&format!("USDC:{issuer}"));
+        assert!(sql.contains("asset_code = $1"), "{sql}");
+        assert!(sql.contains("asset_issuer = $2"), "{sql}");
     }
 
     // ── cursor encoding ───────────────────────────────────────────────────────
