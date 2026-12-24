@@ -208,6 +208,34 @@ describe('sendPayment', () => {
         sendPayment({ to: DEST, amount: '1', signer: { sign: 'nope' as never } }, makeDeps())
       ).rejects.toThrow(BuilderValidationError);
     });
+
+    it('throws BuilderValidationError when to is not a valid Stellar public key', async () => {
+      await expect(
+        sendPayment({ to: 'not-a-key', amount: '1', signer: makeSigner() }, makeDeps())
+      ).rejects.toThrow(BuilderValidationError);
+    });
+
+    it('throws BuilderValidationError when asset issuer is not a valid Stellar public key', async () => {
+      await expect(
+        sendPayment(
+          {
+            to: DEST,
+            amount: '1',
+            asset: { code: 'USDC', issuer: 'not-a-key' },
+            signer: makeSigner(),
+          },
+          makeDeps()
+        )
+      ).rejects.toThrow(BuilderValidationError);
+    });
+
+    it('does not mutate caller params when normalizing amount', async () => {
+      const params: SendPaymentParams = { to: DEST, amount: ' 10.5000000 ', signer: makeSigner() };
+
+      await sendPayment(params, makeDeps());
+
+      expect(params.amount).toBe(' 10.5000000 ');
+    });
   });
 
   describe('error mapping', () => {

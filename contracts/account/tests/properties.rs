@@ -8,8 +8,73 @@ use ancore_account::validation::{
     validate_permissions, validate_spend_policy, SpendCheckInput, PERMISSION_EXECUTE,
     PERMISSION_INVOKE_CONTRACT, PERMISSION_SEND_PAYMENT,
 };
-use ancore_account::ContractError;
+use ancore_account::{AncoreAccount, AncoreAccountClient, ContractError};
 use proptest::prelude::*;
+use soroban_sdk::{
+    testutils::{Address as _, Ledger},
+    Address, BytesN, Env, IntoVal, Symbol, Val, Vec,
+};
+
+#[test]
+fn is_session_key_active_returns_false_for_unknown_key() {
+    let env = Env::default();
+    let contract_id = env.register_contract(None, AncoreAccount);
+    let client = AncoreAccountClient::new(&env, &contract_id);
+    env.mock_all_auths();
+    client.initialize(&Address::generate(&env));
+
+    let session_key = BytesN::from_array(&env, &[1; 32]);
+    assert!(!client.is_session_key_active(&session_key));
+}
+
+#[test]
+fn is_session_key_active_returns_true_before_expiry() {
+    let env = Env::default();
+    env.ledger().set_timestamp(1_000);
+    let contract_id = env.register_contract(None, AncoreAccount);
+    let client = AncoreAccountClient::new(&env, &contract_id);
+    env.mock_all_auths();
+    client.initialize(&Address::generate(&env));
+
+    let session_key = BytesN::from_array(&env, &[2; 32]);
+    let expires_at = 1_100_u64;
+    client.add_session_key(
+        &session_key,
+        &expires_at,
+        &Vec::new(&env),
+        &None,
+        &None,
+        &None,
+        &0_u64,
+    );
+
+    assert!(client.is_session_key_active(&session_key));
+}
+
+#[test]
+fn is_session_key_active_returns_false_at_expiry_boundary() {
+    let env = Env::default();
+    env.ledger().set_timestamp(1_000);
+    let contract_id = env.register_contract(None, AncoreAccount);
+    let client = AncoreAccountClient::new(&env, &contract_id);
+    env.mock_all_auths();
+    client.initialize(&Address::generate(&env));
+
+    let session_key = BytesN::from_array(&env, &[3; 32]);
+    let expires_at = 1_100_u64;
+    client.add_session_key(
+        &session_key,
+        &expires_at,
+        &Vec::new(&env),
+        &None,
+        &None,
+        &None,
+        &0_u64,
+    );
+    env.ledger().set_timestamp(expires_at);
+
+    assert!(!client.is_session_key_active(&session_key));
+}
 
 /// Same check `execute` uses before it increments the nonce.
 /// A mismatch is `InvalidNonce` (#4), which the Soroban client surfaces as a panic.
@@ -197,4 +262,120 @@ proptest! {
             );
         }
     }
+}
+
+/// Builds a fresh contract instance with an initialized owner.
+fn setup_contract(env: &Env) -> (ancore_account::AccountContractClient<'_>, Address) {
+    let contract_id = env.register(ancore_account::AccountContract, ());
+    let client = ancore_account::AccountContractClient::new(env, &contract_id);
+    let owner = Address::generate(env);
+    client.initialize(&owner);
+    (client, owner)
+}
+
+#[test]
+fn migrate_rejects_u32_max() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _owner) = setup_contract(&env);
+
+    let result = client.try_migrate(&u32::MAX);
+    assert_eq!(result, Err(Ok(ContractError::InvalidVersion)));
+}
+
+#[test]
+fn upgrade_succeeds_after_accepted_migrate() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _owner) = setup_contract(&env);
+
+    let current = client.get_version();
+    let next = current.checked_add(1).expect("version overflow");
+    client.migrate(&next);
+    assert_eq!(client.get_version(), next);
+
+    // `upgrade` computes `current_version + 1`; it must not overflow after an
+    // accepted `migrate` call.
+    let result = client.try_upgrade();
+    assert_ne!(
+        result,
+        Err(Ok(ContractError::ArithmeticOverflow)),
+        "upgrade must not overflow after an accepted migrate"
+    );
+}
+
+#[test]
+fn signature_payload_mismatch_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _owner) = setup_contract(&env);
+
+    let target = Address::generate(&env);
+    let amount: i128 = 1;
+    let nonce: u64 = 0;
+
+    // Canonical payload the contract reconstructs for verification.
+    let canonical: Val = (Symbol::new(&env, "execute"), target.clone(), amount, nonce)
+        .into_val(&env);
+    // A payload that differs from the canonical one.
+    let tampered: Val = (Symbol::new(&env, "execute"), target.clone(), amount + 1, nonce)
+        .into_val(&env);
+    assert_ne!(canonical, tampered);
+
+    let signature = BytesN::from_array(&env, &[0u8; 64]);
+    let result = client.try_execute(&target, &amount, &nonce, &signature, &tampered);
+    assert_eq!(result, Err(Ok(ContractError::SignaturePayloadMismatch)));
+}
+
+#[test]
+fn owner_call_with_session_signature_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _owner) = setup_contract(&env);
+
+    let session_pub_key = BytesN::from_array(&env, &[7u8; 32]);
+    let target = Address::generate(&env);
+    let amount: i128 = 1;
+    let nonce: u64 = 0;
+    let payload: Val = (Symbol::new(&env, "owner"), target.clone(), amount, nonce)
+        .into_val(&env);
+    let signature = BytesN::from_array(&env, &[0u8; 64]);
+
+    let result = client.try_owner(
+        &target,
+        &amount,
+        &nonce,
+        &signature,
+        &payload,
+        &Some(session_pub_key),
+    );
+    assert_eq!(result, Err(Ok(ContractError::InvalidCallerIdentity)));
+}
+
+#[test]
+fn session_caller_with_mismatched_pub_key_is_rejected() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _owner) = setup_contract(&env);
+
+    let registered_key = BytesN::from_array(&env, &[1u8; 32]);
+    let mismatched_key = BytesN::from_array(&env, &[2u8; 32]);
+    assert_ne!(registered_key, mismatched_key);
+
+    let target = Address::generate(&env);
+    let amount: i128 = 1;
+    let nonce: u64 = 0;
+    let payload: Val = (Symbol::new(&env, "execute"), target.clone(), amount, nonce)
+        .into_val(&env);
+    let signature = BytesN::from_array(&env, &[0u8; 64]);
+
+    let result = client.try_execute(
+        &target,
+        &amount,
+        &nonce,
+        &signature,
+        &payload,
+        &Some(mismatched_key),
+    );
+    assert_eq!(result, Err(Ok(ContractError::InvalidCallerIdentity)));
 }

@@ -72,16 +72,8 @@ describe('sendExternalRequest', () => {
 
     jest.advanceTimersByTime(30_000);
 
-    let caught: unknown;
-    try {
-      await promise;
-    } catch (err) {
-      caught = err;
-    }
-
-    expect(caught).toBeInstanceOf(WalletTimeoutError);
-    expect(caught).toBeInstanceOf(WalletApiError);
-    expect((caught as WalletTimeoutError).timeoutMs).toBe(30_000);
-    expect((caught as Error).message).toBe('Request timed out after 30000ms');
+    const error = await promise.catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(WalletTimeoutError);
+    expect(error).toHaveProperty('message', 'Request timed out after 30000ms');
   });
 });

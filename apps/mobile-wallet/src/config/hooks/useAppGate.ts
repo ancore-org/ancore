@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react';
-import { checkAppGate, type AppGateResult, type FetchLike } from '../remote-config';
+import {
+  checkAppGate,
+  isDevelopmentBuild,
+  type AppGateResult,
+  type FetchLike,
+} from '../remote-config';
 
 export interface UseAppGateOptions {
   configUrl?: string;
@@ -16,7 +21,7 @@ export interface AppGateState {
 /**
  * Runs the remote-config app gate before the main navigation renders.
  * Resolves immediately to "ok" when no config URL or app version is set,
- * or when the dev bypass flag is enabled.
+ * or when the dev bypass flag is enabled in development builds.
  */
 export function useAppGate({
   configUrl,
@@ -24,7 +29,7 @@ export function useAppGate({
   bypass,
   fetchFn,
 }: UseAppGateOptions): AppGateState {
-  const shouldCheck = Boolean(configUrl && appVersion && !bypass);
+  const shouldCheck = Boolean(configUrl && appVersion && !(bypass && isDevelopmentBuild()));
 
   const [state, setState] = useState<AppGateState>({
     isLoading: shouldCheck,

@@ -1,4 +1,9 @@
-import { resolveServiceUrls, validateServiceUrl, validateServiceUrls } from '../urls';
+import {
+  resolveServiceEnvironment,
+  resolveServiceUrls,
+  validateServiceUrl,
+  validateServiceUrls,
+} from '../urls';
 
 describe('mobile service URL validation', () => {
   it('accepts valid http and https URLs', () => {
@@ -56,6 +61,30 @@ describe('mobile service URL validation', () => {
       indexerUrl: 'https://custom-indexer.example',
       relayerUrl: 'https://custom-relayer.example',
       aiAgentUrl: 'https://custom-ai.example',
+    });
+  });
+
+  it('never resolves mainnet to staging when NODE_ENV is undefined', () => {
+    expect(resolveServiceEnvironment('mainnet', undefined)).toBe('production');
+
+    const urls = resolveServiceUrls({}, 'mainnet', undefined);
+    expect(urls).toEqual({
+      indexerUrl: 'https://indexer.ancore.io',
+      relayerUrl: 'https://relayer.ancore.io',
+      aiAgentUrl: 'https://ai-agent.ancore.io',
+    });
+  });
+
+  it('resolves the service environment from ANCORE_MOBILE_ENV', () => {
+    expect(resolveServiceEnvironment('testnet', undefined, 'staging')).toBe('staging');
+    expect(resolveServiceEnvironment('testnet', undefined, ' STAGING ')).toBe('staging');
+    expect(resolveServiceEnvironment('testnet', 'production')).toBe('development');
+    expect(resolveServiceEnvironment('testnet', undefined, 'invalid')).toBe('development');
+    const urls = resolveServiceUrls({ ANCORE_MOBILE_ENV: 'staging' }, 'testnet', undefined);
+    expect(urls).toEqual({
+      indexerUrl: 'https://indexer-staging.ancore.io',
+      relayerUrl: 'https://relayer-staging.ancore.io',
+      aiAgentUrl: 'https://ai-agent-staging.ancore.io',
     });
   });
 });

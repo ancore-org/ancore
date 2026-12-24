@@ -68,6 +68,8 @@ export {
   MnemonicValidationError,
   UnsupportedMnemonicLanguageError,
   SUPPORTED_MNEMONIC_LANGUAGE,
+  SUPPORTED_MNEMONIC_WORD_COUNTS,
+  isSupportedMnemonicWordCount,
 } from './mnemonic';
 
 // Key Derivation

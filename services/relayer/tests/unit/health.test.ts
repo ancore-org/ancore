@@ -225,7 +225,8 @@ describe('createHealthHandler database health probe', () => {
     expect(jsonBody.dependencies.database.latencyMs).toBeGreaterThanOrEqual(0);
   });
 
-  it('returns 503 and unhealthy database status when query fails', async () => {
+  it('returns 503 and hides raw database errors while logging them server-side', async () => {
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const mockRelayService = {
       health: () => ({
         status: 'ok',
@@ -259,12 +260,18 @@ describe('createHealthHandler database health probe', () => {
       },
     } as any;
 
-    await handler(req, res);
+    try {
+      await handler(req, res);
 
-    expect(statusCode).toBe(503);
-    expect(jsonBody.status).toBe('degraded');
-    expect(jsonBody.dependencies.database.status).toBe('unhealthy');
-    expect(jsonBody.dependencies.database.message).toContain('Connection refused');
+      expect(statusCode).toBe(503);
+      expect(jsonBody.status).toBe('degraded');
+      expect(jsonBody.dependencies.database.status).toBe('unhealthy');
+      expect(jsonBody.dependencies.database.message).toBe('database unreachable');
+      expect(JSON.stringify(jsonBody)).not.toContain('Connection refused');
+      expect(JSON.stringify(errorSpy.mock.calls)).toContain('Connection refused');
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 
   it('returns 503 and unhealthy database status when query times out', async () => {
@@ -306,6 +313,6 @@ describe('createHealthHandler database health probe', () => {
     expect(statusCode).toBe(503);
     expect(jsonBody.status).toBe('degraded');
     expect(jsonBody.dependencies.database.status).toBe('unhealthy');
-    expect(jsonBody.dependencies.database.message).toContain('timed out');
+    expect(jsonBody.dependencies.database.message).toBe('database unreachable');
   }, 5000);
 });

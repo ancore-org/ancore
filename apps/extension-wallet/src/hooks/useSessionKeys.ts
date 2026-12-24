@@ -1,9 +1,12 @@
 import { useState, useCallback } from 'react';
 import type { SessionKey } from '@ancore/types';
 import { SessionPermission } from '@ancore/types';
-import { AncoreClient, deriveContractId } from '@ancore/core-sdk';
+import { AncoreClient, deriveContractId, type RefreshSessionKeyTtlOptions } from '@ancore/core-sdk';
+import { createStellarClient } from '@ancore/stellar';
+import { rpc as StellarRpc } from '@stellar/stellar-sdk';
 import { useExtensionAuth } from '@/router/AuthGuard';
 import { useSessionKeyStore } from '../stores/sessionKeys';
+import { useSettingsStore, type NetworkMode } from '../stores/settings';
 
 export { SessionPermission };
 
@@ -38,8 +41,32 @@ function createAccountClient(accountAddress: string) {
   return new AncoreClient({ accountContractId });
 }
 
+function createRefreshOptions(
+  network: NetworkMode,
+  sourceAccount: string
+): RefreshSessionKeyTtlOptions {
+  const stellar = createStellarClient(network);
+  const rpcServer = new StellarRpc.Server(stellar.getCurrentRpcUrl());
+
+  return {
+    server: {
+      getAccount: async (accountId: string) => {
+        const account = await rpcServer.getAccount(accountId);
+        return { id: account.accountId(), sequence: account.sequenceNumber() };
+      },
+      simulateTransaction: (tx: unknown) =>
+        rpcServer.simulateTransaction(
+          tx as Parameters<StellarRpc.Server['simulateTransaction']>[0]
+        ),
+    },
+    sourceAccount,
+    networkPassphrase: stellar.getNetworkPassphrase(),
+  };
+}
+
 export function useSessionKeys(): UseSessionKeysReturn {
   const { authState } = useExtensionAuth();
+  const network = useSettingsStore((state) => state.network);
   const { keys, addKey, removeKey, updateKey } = useSessionKeyStore();
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -117,10 +144,13 @@ export function useSessionKeys(): UseSessionKeysReturn {
 
       try {
         const client = createAccountClient(authState.accountAddress);
-        client.refreshSessionKeyTtl({
-          publicKey,
-          expiresAt: snapshot.expiresAt,
-        });
+        await client.refreshSessionKeyTtl(
+          {
+            publicKey,
+            expiresAt: snapshot.expiresAt,
+          },
+          createRefreshOptions(network, authState.accountAddress)
+        );
       } catch (err) {
         updateKey(publicKey, { expiresAt: snapshot.expiresAt });
         const msg = err instanceof Error ? err.message : 'Failed to refresh session key';
@@ -130,7 +160,7 @@ export function useSessionKeys(): UseSessionKeysReturn {
         setIsLoading(false);
       }
     },
-    [keys, updateKey, authState.accountAddress]
+    [keys, updateKey, authState.accountAddress, network]
   );
 
   return {

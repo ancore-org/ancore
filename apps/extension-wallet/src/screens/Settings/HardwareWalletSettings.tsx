@@ -6,9 +6,22 @@ import { ScreenHeader } from './NetworkSettings';
 import { useHardwareWalletStore } from '../../stores/hardware-wallet';
 import { formatLedgerError, pairLedgerDevice } from '../../security/ledger';
 import { LedgerSigningAdapter } from '@ancore/core-sdk';
+import { MAX_BIP32_INDEX } from '@ancore/crypto';
 
 interface HardwareWalletSettingsProps {
   onBack: () => void;
+}
+
+/** Parse a strict base-10 account index within the hardened BIP-32 range. */
+export function parseAccountIndex(raw: string): number | null {
+  if (!/^\d+$/.test(raw)) {
+    return null;
+  }
+  const index = Number(raw);
+  if (!Number.isSafeInteger(index) || index < 0 || index > MAX_BIP32_INDEX) {
+    return null;
+  }
+  return index;
 }
 
 export function HardwareWalletSettings({ onBack }: HardwareWalletSettingsProps) {
@@ -40,17 +53,17 @@ export function HardwareWalletSettings({ onBack }: HardwareWalletSettingsProps) 
     setBusy(true);
     setError('');
     setStatus('prompt');
-    const index = Number.parseInt(accountIndexInput, 10);
-    if (!Number.isInteger(index) || index < 0) {
+    const index = parseAccountIndex(accountIndexInput);
+    if (index === null) {
       setError(t('settings.hardware.invalidIndex'));
       setStatus('error');
       setBusy(false);
       return;
     }
-    setLedgerAccountIndex(index);
 
     try {
       await pairLedgerDevice(index);
+      setLedgerAccountIndex(index);
       setStatus('success');
     } catch (err) {
       setError(formatLedgerError(err));
@@ -72,6 +85,8 @@ export function HardwareWalletSettings({ onBack }: HardwareWalletSettingsProps) 
     setError('');
   }
 
+  const parsedIndex = parseAccountIndex(accountIndexInput);
+  const pathIndex = parsedIndex ?? ledgerAccountIndex;
   const truncated =
     ledgerPublicKey.length > 12
       ? `${ledgerPublicKey.slice(0, 4)}…${ledgerPublicKey.slice(-4)}`
@@ -123,15 +138,15 @@ export function HardwareWalletSettings({ onBack }: HardwareWalletSettingsProps) 
           </label>
           <Input
             id="ledger-index"
-            type="number"
-            min={0}
-            step={1}
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
             value={accountIndexInput}
             onChange={(e) => setAccountIndexInput(e.target.value)}
             disabled={busy}
           />
           <p className="text-xs text-muted-foreground">
-            {t('settings.hardware.pathHint', { path: `m/44'/148'/${accountIndexInput || '0'}'` })}
+            {t('settings.hardware.pathHint', { path: `m/44'/148'/${pathIndex}'` })}
           </p>
 
           <Button

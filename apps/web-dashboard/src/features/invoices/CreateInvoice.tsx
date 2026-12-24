@@ -4,11 +4,11 @@ import { Form, Field, AddressInput, FormAmountInput, FormSubmit } from '@ancore/
 import { Card, CardContent, CardHeader, CardTitle } from '@ancore/ui-kit';
 import { Input } from '@ancore/ui-kit';
 import { createInvoiceSchema } from '@ancore/types';
-import type { ZodType } from 'zod';
 import type { CreateInvoiceInput } from '@ancore/types';
 import { stellarAddressError } from '../../lib/address-validation';
 
 interface CreateInvoiceProps {
+  accountAddress: string;
   onSubmit: (data: CreateInvoiceInput) => Promise<void>;
   onCancel?: () => void;
 }
@@ -83,7 +83,7 @@ function InvoiceFields({ onCancel }: { onCancel?: () => void }) {
   );
 }
 
-export function CreateInvoice({ onSubmit, onCancel }: CreateInvoiceProps) {
+export function CreateInvoice({ accountAddress, onSubmit, onCancel }: CreateInvoiceProps) {
   return (
     <Card>
       <CardHeader>
@@ -92,8 +92,8 @@ export function CreateInvoice({ onSubmit, onCancel }: CreateInvoiceProps) {
       <CardContent>
         <Form
           onSubmit={onSubmit}
-          validationSchema={createInvoiceSchema as unknown as ZodType<CreateInvoiceInput>}
-          defaultValues={{ asset: 'XLM' } as Partial<CreateInvoiceInput>}
+          validationSchema={createInvoiceSchema}
+          defaultValues={{ accountAddress, asset: 'XLM' }}
         >
           <InvoiceFields onCancel={onCancel} />
         </Form>

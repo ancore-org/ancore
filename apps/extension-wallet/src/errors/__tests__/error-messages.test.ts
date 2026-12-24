@@ -1,12 +1,10 @@
-I need to see the current content of `error-messages.ts` to write accurate tests. Since only the test file is being created, I'll write tests based on the described exports and structure. Let me create the test file based on the plan.
-
-```typescript
+import { describe, expect, it } from 'vitest';
 import {
+  ERROR_MESSAGES,
+  ErrorCategory,
   SPECIFIC_ERROR_MESSAGES,
   getErrorMessageByCode,
   getFallbackErrorMessage,
-  ERROR_MESSAGES,
-  ErrorCategory,
 } from '../error-messages';
 
 describe('error-messages', () => {
@@ -21,8 +19,12 @@ describe('error-messages', () => {
         expect(message.title.length).toBeGreaterThan(0);
         expect(typeof message.description).toBe('string');
         expect(message.description.length).toBeGreaterThan(0);
-      },
+      }
     );
+
+    it('returns the matching specific message for a known code', () => {
+      expect(getErrorMessageByCode('tx_bad_seq')).toEqual(SPECIFIC_ERROR_MESSAGES.tx_bad_seq);
+    });
 
     it('returns the fallback message for an unknown code', () => {
       const message = getErrorMessageByCode('NOT_A_REAL_CODE');
@@ -62,31 +64,22 @@ describe('error-messages', () => {
   });
 
   describe('getFallbackErrorMessage', () => {
-    const categories = Object.values(ErrorCategory);
-
-    it.each(categories)(
-      'returns the UNKNOWN message for category "%s"',
-      (category) => {
-        const message = getFallbackErrorMessage(category);
-
-        expect(message).toEqual(ERROR_MESSAGES[ErrorCategory.UNKNOWN]);
-      },
-    );
+    it('returns the UNKNOWN message', () => {
+      expect(getFallbackErrorMessage()).toEqual(ERROR_MESSAGES[ErrorCategory.UNKNOWN]);
+    });
 
     it('returns a message with non-empty title and description', () => {
-      categories.forEach((category) => {
-        const message = getFallbackErrorMessage(category);
+      const message = getFallbackErrorMessage();
 
-        expect(typeof message.title).toBe('string');
-        expect(message.title.length).toBeGreaterThan(0);
-        expect(typeof message.description).toBe('string');
-        expect(message.description.length).toBeGreaterThan(0);
-      });
+      expect(typeof message.title).toBe('string');
+      expect(message.title.length).toBeGreaterThan(0);
+      expect(typeof message.description).toBe('string');
+      expect(message.description.length).toBeGreaterThan(0);
     });
 
     it('does not leak "undefined" or "[object Object]" for any category', () => {
-      categories.forEach((category) => {
-        const message = getFallbackErrorMessage(category);
+      Object.values(ErrorCategory).forEach((category) => {
+        const message = ERROR_MESSAGES[category];
 
         expect(message.title).not.toContain('undefined');
         expect(message.title).not.toContain('[object Object]');

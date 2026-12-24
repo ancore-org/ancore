@@ -15,6 +15,19 @@ const CURRENT_PAYLOAD_VERSION = 2;
 const DEFAULT_PBKDF2_ITERATIONS = PBKDF2_ITERATIONS_V2;
 const MAX_PBKDF2_ITERATIONS = 1_000_000;
 
+export class InvalidPasswordError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvalidPasswordError';
+  }
+}
+
+function assertValidPassword(password: unknown, label: string): asserts password is string {
+  if (typeof password !== 'string' || password.length === 0) {
+    throw new InvalidPasswordError(`${label} must be a non-empty string`);
+  }
+}
+
 function toArrayBufferView(value: Uint8Array): Uint8Array<ArrayBuffer> {
   const normalized = new Uint8Array(new ArrayBuffer(value.byteLength));
   normalized.set(value);
@@ -198,6 +211,8 @@ export class SecureStorageManager {
    * @returns true if unlock succeeds, false if password is incorrect
    */
   public async unlock(password: string): Promise<boolean> {
+    assertValidPassword(password, 'Password');
+
     // Already unlocked — refresh activity timer
     if (this.encryptionKey) {
       this.touch();
@@ -678,6 +693,9 @@ export class SecureStorageManager {
     newPassword: string,
     additionalKeys: string[] = []
   ): Promise<boolean> {
+    assertValidPassword(currentPassword, 'Current password');
+    assertValidPassword(newPassword, 'New password');
+
     const masterSalt = await this.loadMasterSalt();
     if (!masterSalt) {
       // No vault to re-key.

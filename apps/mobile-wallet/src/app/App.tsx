@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ReadOnlyAccountView } from '../accounts';
 import { useAppGate } from '../config/hooks/useAppGate';
 import { MobileWalletShell } from '../navigation';
@@ -20,7 +20,8 @@ export const MobileWalletApp = ({ env }: Props) => {
     setIsCompromised(isDeviceCompromised());
   }, []);
 
-  const bootstrap = bootstrapMobileWallet(env);
+  const bootstrap = useMemo(() => bootstrapMobileWallet(env), [env]);
+  useEffect(() => () => bootstrap.dispose(), [bootstrap]);
   const gate = useAppGate({
     configUrl: bootstrap.environment.remoteConfigUrl,
     appVersion: bootstrap.environment.appVersion,

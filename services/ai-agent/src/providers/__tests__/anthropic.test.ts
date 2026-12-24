@@ -81,6 +81,32 @@ describe('AnthropicProvider', () => {
       expect(result.summary).toBe('Send 42 USDC');
     });
 
+    it('does not place accountId in the system prompt while passing it to the user message', async () => {
+      const create = jest.fn().mockResolvedValue(
+        toolUseResponse({
+          type: 'payment',
+          amount: '42',
+          asset: 'USDC',
+          destination: VALID_ADDRESS,
+          summary: 'Send 42 USDC',
+        })
+      );
+      const provider = new AnthropicProvider(fakeClient(create));
+
+      await provider.draftIntent({
+        prompt: 'send 42 usdc',
+        accountId: VALID_ACCOUNT_ID,
+      });
+
+      const [params] = create.mock.calls[0];
+      const systemText = Array.isArray(params.system)
+        ? params.system.join(' ')
+        : String(params.system ?? '');
+      expect(systemText).not.toContain(VALID_ACCOUNT_ID);
+      expect(systemText).not.toContain('The requesting account');
+      expect(JSON.stringify(params.messages)).toContain(VALID_ACCOUNT_ID);
+    });
+
     it('returns a validated invoice intent from the tool_use block', async () => {
       const create = jest.fn().mockResolvedValue(
         toolUseResponse({

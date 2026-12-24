@@ -1,9 +1,26 @@
 import { copySecure, clearClipboard } from '../secure-clipboard';
 
+const mockSetString = jest.fn<Promise<void>, [string]>();
+const mockGetString = jest.fn<Promise<string>, []>();
+
+jest.mock(
+  '@react-native-clipboard/clipboard',
+  () => ({
+    __esModule: true,
+    default: {
+      setString: (...args: [string]) => mockSetString(...args),
+      getString: (...args: []) => mockGetString(...args),
+    },
+  }),
+  { virtual: true }
+);
+
 describe('copySecure', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
+    mockSetString.mockResolvedValue(undefined);
+    mockGetString.mockResolvedValue('');
   });
 
   afterEach(() => {
@@ -11,44 +28,52 @@ describe('copySecure', () => {
   });
 
   it('copies value to clipboard and clears after 60s by default', async () => {
-    const copyPromise = copySecure('test mnemonic');
-    jest.advanceTimersByTime(59_000);
-    await copyPromise;
+    await copySecure('test mnemonic');
 
-    // After 60s, clipboard should be cleared.
-    // The setTimeout is scheduled inside copySecure, we advance past it.
-    jest.advanceTimersByTime(2_000);
+    expect(mockSetString).toHaveBeenCalledWith('test mnemonic');
+    await jest.advanceTimersByTimeAsync(59_999);
+    expect(mockSetString).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(mockSetString).toHaveBeenLastCalledWith('');
   });
 
   it('clears clipboard after custom timeout', async () => {
-    const copyPromise = copySecure('secret key', 10_000);
-    jest.advanceTimersByTime(10_000);
-    await copyPromise;
+    await copySecure('secret key', 10_000);
+
+    expect(mockSetString).toHaveBeenCalledWith('secret key');
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect(mockSetString).toHaveBeenLastCalledWith('');
   });
 
   it('cancels pending timer when copySecure is called repeatedly', async () => {
-    const spy = jest.spyOn(global, 'clearTimeout');
-    await copySecure('secret A', 60_000);
+    const clearTimeoutSpy = jest.spyOn(global, 'clearTimeout');
 
-    // Copy secret B after 10s
-    jest.advanceTimersByTime(10_000);
+    await copySecure('secret A', 60_000);
+    await jest.advanceTimersByTimeAsync(10_000);
     await copySecure('secret B', 60_000);
 
-    expect(spy).toHaveBeenCalled();
+    expect(clearTimeoutSpy).toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(50_000);
+    expect(mockSetString).not.toHaveBeenCalledWith('');
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect(mockSetString).toHaveBeenLastCalledWith('');
+    clearTimeoutSpy.mockRestore();
+  });
 
-    // At 60s mark from secret A (50s after secret B copy), secret A's timer would have fired.
-    // Ensure it was cancelled so secret B is not cleared prematurely.
-    jest.advanceTimersByTime(50_000);
+  it('rejects without scheduling a clear when setString fails', async () => {
+    mockSetString.mockRejectedValueOnce(new Error('clipboard write failed'));
 
-    // Advance remaining 10s to trigger secret B's timer
-    jest.advanceTimersByTime(10_000);
-    spy.mockRestore();
+    await expect(copySecure('secret')).rejects.toThrow('clipboard write failed');
+    expect(jest.getTimerCount()).toBe(0);
   });
 });
 
 describe('clearClipboard', () => {
   beforeEach(() => {
     jest.useFakeTimers();
+    jest.clearAllMocks();
+    mockSetString.mockResolvedValue(undefined);
+    mockGetString.mockResolvedValue('');
   });
 
   afterEach(() => {
@@ -56,11 +81,13 @@ describe('clearClipboard', () => {
   });
 
   it('clears clipboard immediately without throwing and cancels pending timers', async () => {
-    const spy = jest.spyOn(global, 'clearTimeout');
+    const clearTimeoutSpy = jest.spyOn(global, 'clearTimeout');
     await copySecure('secret', 60_000);
 
     await expect(clearClipboard()).resolves.toBeUndefined();
-    expect(spy).toHaveBeenCalled();
-    spy.mockRestore();
+    expect(clearTimeoutSpy).toHaveBeenCalled();
+    expect(mockSetString).toHaveBeenLastCalledWith('');
+    expect(jest.getTimerCount()).toBe(0);
+    clearTimeoutSpy.mockRestore();
   });
 });

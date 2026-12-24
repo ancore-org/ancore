@@ -11,8 +11,7 @@ if (!globalThis.atob) {
   globalThis.atob = (str: string) => Buffer.from(str, 'base64').toString('binary');
 }
 
-import { SecureStorageManager } from '../secure-storage-manager';
-import { PBKDF2_ITERATIONS_V1, PBKDF2_ITERATIONS_V2 } from '../encryption-primitives';
+import { InvalidPasswordError, SecureStorageManager } from '../secure-storage-manager';
 import { StorageAdapter } from '../types';
 
 class MockStorageAdapter implements StorageAdapter {
@@ -483,6 +482,20 @@ describe('SecureStorageManager - Verification Payload', () => {
       expect(unlocked).toBe(false);
       expect(manager.isUnlocked).toBe(false);
       await expect(manager.saveItem('secret', { value: 1 })).rejects.toThrow(
+        'Storage manager is locked'
+      );
+    });
+
+    it('should leave the manager locked when unlock has no verification payload', async () => {
+      const masterSalt = new Uint8Array(16);
+      globalThis.crypto.getRandomValues(masterSalt);
+      await storage.set('master_salt', Buffer.from(masterSalt).toString('base64'));
+
+      const result = await manager.unlock('test-password');
+
+      expect(result).toBe(false);
+      expect(manager.isUnlocked).toBe(false);
+      await expect(manager.saveItem('test-key', { value: 1 })).rejects.toThrow(
         'Storage manager is locked'
       );
     });
@@ -1502,5 +1515,61 @@ describe('SecureStorageManager - Backward Compatibility (Task 7.1)', () => {
       // Verify structure is the same
       expect(Object.keys(newPayload).sort()).toEqual(Object.keys(oldPayload1).sort());
     });
+  });
+});
+
+describe('SecureStorageManager - Password Validation', () => {
+  let storage: MockStorageAdapter;
+  let manager: SecureStorageManager;
+
+  beforeEach(() => {
+    storage = new MockStorageAdapter();
+    manager = new SecureStorageManager(storage);
+  });
+
+  it('should reject an empty password on unlock without creating a vault', async () => {
+    await expect(manager.unlock('')).rejects.toBeInstanceOf(InvalidPasswordError);
+
+    expect(manager.isUnlocked).toBe(false);
+    await expect(manager.hasVault()).resolves.toBe(false);
+  });
+
+  it('should reject non-string passwords on unlock without creating a vault', async () => {
+    await expect(manager.unlock(null as unknown as string)).rejects.toBeInstanceOf(
+      InvalidPasswordError
+    );
+    await expect(manager.unlock(123 as unknown as string)).rejects.toBeInstanceOf(
+      InvalidPasswordError
+    );
+
+    await expect(manager.hasVault()).resolves.toBe(false);
+  });
+
+  it('should unlock with a non-empty password and reject empty passwords while unlocked', async () => {
+    await expect(manager.unlock('valid-password')).resolves.toBe(true);
+    expect(manager.isUnlocked).toBe(true);
+
+    await expect(manager.unlock('')).rejects.toBeInstanceOf(InvalidPasswordError);
+    expect(manager.isUnlocked).toBe(true);
+  });
+
+  it('should reject empty and non-string passwords in changePassword without changing the vault', async () => {
+    await manager.unlock('old-password');
+    const saltBefore = storage.inspectStore().get('master_salt');
+    manager.lock();
+
+    await expect(manager.changePassword('', 'new-password')).rejects.toBeInstanceOf(
+      InvalidPasswordError
+    );
+    await expect(manager.changePassword('old-password', '')).rejects.toBeInstanceOf(
+      InvalidPasswordError
+    );
+    await expect(
+      manager.changePassword('old-password', 123 as unknown as string)
+    ).rejects.toBeInstanceOf(InvalidPasswordError);
+
+    expect(storage.inspectStore().get('master_salt')).toBe(saltBefore);
+    const reopened = new SecureStorageManager(storage);
+    await expect(reopened.unlock('old-password')).resolves.toBe(true);
   });
 });

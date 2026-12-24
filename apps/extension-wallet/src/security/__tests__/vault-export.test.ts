@@ -12,6 +12,39 @@ import {
   zeroizeBuffer,
 } from '../vault-export';
 import { getSharedStorageManager } from '../storage-manager';
+import { UNLOCK_ATTEMPT_STORAGE_KEY } from '@/background/unlock-rate-limit';
+
+type SessionStorageArea = {
+  get: (key: string, callback: (items: Record<string, unknown>) => void) => void;
+  set: (items: Record<string, unknown>, callback?: () => void) => void;
+  remove: (key: string, callback?: () => void) => void;
+};
+
+function installChromeSessionStorage(): Map<string, unknown> {
+  const data = new Map<string, unknown>();
+  const session: SessionStorageArea = {
+    get(key, callback) {
+      callback(data.has(key) ? { [key]: data.get(key) } : {});
+    },
+    set(items, callback) {
+      for (const [key, value] of Object.entries(items)) {
+        data.set(key, value);
+      }
+      callback?.();
+    },
+    remove(key, callback) {
+      data.delete(key);
+      callback?.();
+    },
+  };
+  (globalThis as unknown as { chrome?: unknown }).chrome = { storage: { session } };
+  return data;
+}
+
+function readStoredAttemptState(data: Map<string, unknown>): unknown {
+  const raw = data.get(UNLOCK_ATTEMPT_STORAGE_KEY);
+  return typeof raw === 'string' ? JSON.parse(raw) : null;
+}
 
 class MockStorageAdapter implements StorageAdapter {
   private store = new Map<string, unknown>();
@@ -66,6 +99,7 @@ describe('vault-export', () => {
   });
 
   afterEach(() => {
+    delete (globalThis as unknown as { chrome?: unknown }).chrome;
     resetVaultStorageManagerForTests();
   });
 
@@ -200,7 +234,7 @@ describe('vault-export', () => {
     await expect(verifyVaultPassword(PASSWORD, { storage })).resolves.toBe(true);
 
     const verifier = new SecureStorageManager(storage);
-    expect(verifier.isUnlocked()).toBe(false);
+    expect(verifier.isUnlocked).toBe(false);
   });
 
   it('locks the temporary verifier after a failed password check', async () => {
@@ -209,20 +243,14 @@ describe('vault-export', () => {
     await expect(verifyVaultPassword('wrong-password', { storage })).resolves.toBe(false);
 
     const verifier = new SecureStorageManager(storage);
-    expect(verifier.isUnlocked()).toBe(false);
+    expect(verifier.isUnlocked).toBe(false);
   });
 
   it('changes the vault password when the current password is correct', async () => {
     await seedVaultAccount(storage, { privateKey: PRIVATE_KEY });
     const newPassword = 'NewSecurePass456!';
 
-    await expect(
-      changeVaultPassword({
-        currentPassword: PASSWORD,
-        newPassword,
-        storage,
-      })
-    ).resolves.toBeUndefined();
+    await expect(changeVaultPassword(PASSWORD, newPassword)).resolves.toBe(true);
 
     await expect(verifyVaultPassword(newPassword, { storage })).resolves.toBe(true);
     await expect(verifyVaultPassword(PASSWORD, { storage })).resolves.toBe(false);
@@ -272,11 +300,244 @@ describe('vault-export', () => {
     });
   });
 
+  it('increments the unlock attempt counter on failed reveal passwords and locks out after five', async () => {
+    const data = installChromeSessionStorage();
+    const manager = await seedVaultAccount(storage, { privateKey: PRIVATE_KEY });
+    await manager.unlock(PASSWORD);
+    expect(manager.isUnlocked).toBe(true);
+
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      const expectedMessage =
+        attempt < 5 ? 'Incorrect password.' : 'Too many failed attempts. Try again in 1 second.';
+      await expect(
+        revealVaultSecret({
+          kind: 'privateKey',
+          password: 'wrong-password',
+          requirePassword: true,
+          storageManager: manager,
+        })
+      ).rejects.toMatchObject({ name: 'VaultExportError', message: expectedMessage });
+    }
+
+    expect(manager.isUnlocked).toBe(false);
+    expect(readStoredAttemptState(data)).toMatchObject({ failedAttempts: 5 });
+    expect(typeof (readStoredAttemptState(data) as { lockedUntil: unknown }).lockedUntil).toBe(
+      'number'
+    );
+
+    // Even the correct password is throttled while the lock is active.
+    await expect(
+      revealVaultSecret({
+        kind: 'privateKey',
+        password: PASSWORD,
+        requirePassword: true,
+        storageManager: manager,
+      })
+    ).rejects.toMatchObject({
+      name: 'VaultExportError',
+      message: 'Too many failed attempts. Try again in 1 second.',
+    });
+    expect(manager.isUnlocked).toBe(false);
+  });
+
+  it('leaves the vault locked after a failed re-auth', async () => {
+    installChromeSessionStorage();
+    const manager = await seedVaultAccount(storage, { privateKey: PRIVATE_KEY });
+    await manager.unlock(PASSWORD);
+
+    await expect(
+      revealVaultSecret({
+        kind: 'privateKey',
+        password: 'wrong-password',
+        requirePassword: true,
+        storageManager: manager,
+      })
+    ).rejects.toMatchObject({ message: 'Incorrect password.' });
+
+    expect(manager.isUnlocked).toBe(false);
+  });
+
+  it('resets the reveal failure counter after a successful re-auth', async () => {
+    const data = installChromeSessionStorage();
+    const manager = await seedVaultAccount(storage, { privateKey: PRIVATE_KEY });
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(
+        revealVaultSecret({
+          kind: 'privateKey',
+          password: 'wrong-password',
+          requirePassword: true,
+          storageManager: manager,
+        })
+      ).rejects.toMatchObject({ message: 'Incorrect password.' });
+    }
+    expect(readStoredAttemptState(data)).toMatchObject({ failedAttempts: 2 });
+
+    await expect(
+      revealVaultSecret({
+        kind: 'privateKey',
+        password: PASSWORD,
+        requirePassword: true,
+        storageManager: manager,
+      })
+    ).resolves.toBe(PRIVATE_KEY);
+    expect(readStoredAttemptState(data)).toEqual({ failedAttempts: 0, lockedUntil: null });
+  });
+
+  it('shares the counter between verifyVaultPassword and reveal attempts', async () => {
+    const data = installChromeSessionStorage();
+    const manager = await seedVaultAccount(storage, { privateKey: PRIVATE_KEY });
+
+    await expect(verifyVaultPassword('wrong-password', { storage })).resolves.toBe(false);
+    await expect(
+      revealVaultSecret({
+        kind: 'privateKey',
+        password: 'wrong-password',
+        requirePassword: true,
+        storageManager: manager,
+      })
+    ).rejects.toMatchObject({ message: 'Incorrect password.' });
+    expect(readStoredAttemptState(data)).toMatchObject({ failedAttempts: 2 });
+
+    await expect(verifyVaultPassword(PASSWORD, { storage })).resolves.toBe(true);
+    expect(readStoredAttemptState(data)).toEqual({ failedAttempts: 0, lockedUntil: null });
+  });
+
   it('returns the shared vault storage manager instance', () => {
     const first = getVaultStorageManager();
     const second = getVaultStorageManager();
 
     expect(first).toBe(second);
     expect(first).toBe(getSharedStorageManager());
+  });
+});
+
+// Issue #1743: reveal and re-auth must go through the same unlock throttle
+// as UNLOCK_WALLET, not act as an unthrottled password oracle.
+describe('vault-export unlock rate limiting', () => {
+  let storage: MockStorageAdapter;
+  let sessionStore: Record<string, unknown>;
+
+  beforeEach(() => {
+    storage = new MockStorageAdapter();
+    resetVaultStorageManagerForTests(storage);
+
+    sessionStore = {};
+    const sessionArea = {
+      get: (key: string, callback: (items: Record<string, unknown>) => void) => {
+        callback(
+          Object.prototype.hasOwnProperty.call(sessionStore, key)
+            ? { [key]: sessionStore[key] }
+            : {}
+        );
+      },
+      set: (items: Record<string, unknown>, callback?: () => void) => {
+        sessionStore = { ...sessionStore, ...items };
+        callback?.();
+      },
+    };
+    (globalThis as unknown as { chrome?: unknown }).chrome = { storage: { session: sessionArea } };
+  });
+
+  afterEach(() => {
+    resetVaultStorageManagerForTests();
+    delete (globalThis as unknown as { chrome?: unknown }).chrome;
+  });
+
+  it('throttles revealVaultSecret after five wrong passwords, mirroring UNLOCK_WALLET', async () => {
+    await seedVaultAccount(storage, { privateKey: PRIVATE_KEY });
+    const manager = new SecureStorageManager(storage);
+
+    for (let i = 0; i < 5; i += 1) {
+      await expect(
+        revealVaultSecret({
+          kind: 'privateKey',
+          password: 'wrong-password',
+          requirePassword: true,
+          storageManager: manager,
+        })
+      ).rejects.toMatchObject({ name: 'VaultExportError' });
+    }
+
+    // The 6th attempt is throttled before the storage manager is even asked
+    // to unlock, even with the correct password this time.
+    await expect(
+      revealVaultSecret({
+        kind: 'privateKey',
+        password: PASSWORD,
+        requirePassword: true,
+        storageManager: manager,
+      })
+    ).rejects.toMatchObject({
+      name: 'VaultExportError',
+      message: expect.stringContaining('Too many failed attempts'),
+    });
+  });
+
+  it('leaves the shared manager locked after a failed re-auth through reveal', async () => {
+    await seedVaultAccount(storage, { privateKey: PRIVATE_KEY });
+    const manager = new SecureStorageManager(storage);
+
+    await expect(
+      revealVaultSecret({
+        kind: 'privateKey',
+        password: 'wrong-password',
+        requirePassword: true,
+        storageManager: manager,
+      })
+    ).rejects.toMatchObject({ name: 'VaultExportError' });
+
+    expect(manager.isUnlocked).toBe(false);
+  });
+
+  it('a correct reveal password clears the shared failure count', async () => {
+    await seedVaultAccount(storage, { privateKey: PRIVATE_KEY });
+    const manager = new SecureStorageManager(storage);
+
+    await expect(
+      revealVaultSecret({
+        kind: 'privateKey',
+        password: 'wrong-password',
+        requirePassword: true,
+        storageManager: manager,
+      })
+    ).rejects.toMatchObject({ name: 'VaultExportError' });
+
+    await expect(
+      revealVaultSecret({
+        kind: 'privateKey',
+        password: PASSWORD,
+        requirePassword: true,
+        storageManager: manager,
+      })
+    ).resolves.toBe(PRIVATE_KEY);
+
+    // Having cleared the count, four more wrong passwords should not yet
+    // trigger the lockout (the threshold is five).
+    for (let i = 0; i < 4; i += 1) {
+      await expect(
+        revealVaultSecret({
+          kind: 'privateKey',
+          password: 'wrong-password',
+          requirePassword: true,
+          storageManager: manager,
+        })
+      ).rejects.toMatchObject({
+        name: 'VaultExportError',
+        message: 'Incorrect password.',
+      });
+    }
+  });
+
+  it('throttles verifyVaultPassword after five wrong passwords', async () => {
+    await seedVaultAccount(storage, { privateKey: PRIVATE_KEY });
+
+    for (let i = 0; i < 5; i += 1) {
+      await expect(verifyVaultPassword('wrong-password', { storage })).resolves.toBe(false);
+    }
+
+    // Even the correct password is now rejected by the throttle, before an
+    // unlock attempt is made.
+    await expect(verifyVaultPassword(PASSWORD, { storage })).resolves.toBe(false);
   });
 });

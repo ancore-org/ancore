@@ -1,7 +1,7 @@
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { HandleResolver } from '@ancore/types';
-import { resolveSendRecipient, useSendTransaction } from '../useSendTransaction';
+import { getExplorerTxUrl, resolveSendRecipient, useSendTransaction } from '../useSendTransaction';
 import type { SendStrategy, SendResult } from '../../services/send-service';
 
 const VALID_ADDRESS = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
@@ -287,5 +287,29 @@ describe('resolveSendRecipient handle validation', () => {
 
     expect(resolver).toHaveBeenCalledWith('alice');
     expect(resolved.accountAddress).toBe(VALID_ADDRESS);
+  });
+});
+
+describe('getExplorerTxUrl', () => {
+  it('maps mainnet hashes to the public explorer URL', () => {
+    expect(getExplorerTxUrl('abc123', 'mainnet')).toBe(
+      'https://stellar.expert/explorer/public/tx/abc123'
+    );
+  });
+
+  it('maps testnet and futurenet hashes to their explorer URLs', () => {
+    expect(getExplorerTxUrl('abc123', 'testnet')).toBe(
+      'https://stellar.expert/explorer/testnet/tx/abc123'
+    );
+    expect(getExplorerTxUrl('abc123')).toBe('https://stellar.expert/explorer/testnet/tx/abc123');
+    expect(getExplorerTxUrl('abc123', 'futurenet')).toBe(
+      'https://stellar.expert/explorer/futurenet/tx/abc123'
+    );
+  });
+
+  it('returns null for demo hashes and networks without an explorer', () => {
+    expect(getExplorerTxUrl('demo-1234567890-abc', 'testnet')).toBeNull();
+    expect(getExplorerTxUrl('', 'testnet')).toBeNull();
+    expect(getExplorerTxUrl('abc123', 'local')).toBeNull();
   });
 });

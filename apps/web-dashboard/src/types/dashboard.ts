@@ -6,7 +6,8 @@ export interface AccountData {
   address: string;
   balance: number;
   status: 'active' | 'inactive' | 'unfunded';
-  lastActivity: Date;
+  /** Null when Horizon gives no activity timestamp, or the account is unfunded (#1940). */
+  lastActivity: Date | null;
 }
 
 export interface Transaction {

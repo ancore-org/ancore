@@ -4,9 +4,9 @@ import { AccountSummary } from '../components/AccountSummary';
 import { TransactionList } from '../components/TransactionList';
 import { AccountOverviewGrid } from '../widgets/AccountOverviewGrid';
 import { useAccountData } from '../hooks/useAccountData';
-import { useAccountState } from '../hooks/useAccountState';
+import { useActiveAddress } from '../hooks/useActiveAddress';
 import { useIndexerActivity } from '../hooks/useIndexerActivity';
-import { useWalletConnection } from '../hooks/useWalletConnection';
+import type { useWalletConnection } from '../hooks/useWalletConnection';
 import { DashboardPageSkeleton } from '../components/LoadingSkeletons';
 import {
   AccountNotFoundError,
@@ -85,18 +85,9 @@ const ConnectWalletPrompt: React.FC<{
 );
 
 export const Dashboard: React.FC = () => {
-  // The address every data source on this page keys off. Sourced from the
-  // connected wallet, falling back to the account the user selected in the
-  // dashboard's own account switcher — the same resolution order
-  // ScheduledTransfersPage uses, so the two pages never show different
-  // accounts at the same time.
-  //
-  // This replaced a hardcoded 'GABC...XYZ' constant, which is not even a
-  // well-formed 56-character StrKey, so the dashboard's three data sources
-  // were all querying an address that cannot exist.
-  const wallet = useWalletConnection();
-  const { currentAccount } = useAccountState();
-  const address = wallet.smartAccountId ?? currentAccount?.address ?? '';
+  // Unified active account resolution (#1937): header switcher wins over the
+  // connected wallet so switching accounts updates every page consistently.
+  const { address, wallet } = useActiveAddress();
 
   // All three hooks no-op on an empty address rather than issuing a request,
   // so they are safe to call unconditionally — which they must be, since
@@ -115,16 +106,20 @@ export const Dashboard: React.FC = () => {
     hasMore,
   } = useIndexerActivity(address);
 
-  const loading = accountLoading || txLoading;
+  const hasTransactions = transactions.length > 0;
+  const isInitialLoading = (accountLoading || txLoading) && !hasTransactions;
   const error = accountError || txError;
+  const loadMoreError = txError && hasTransactions ? txError : null;
 
   // Checked before `loading`: with no address the data hooks return early
   // without clearing their initial loading flag, so the page would otherwise
   // sit on the skeleton forever instead of telling the user to connect.
   if (!address) return <ConnectWalletPrompt wallet={wallet} />;
 
-  if (loading) return <DashboardPageSkeleton />;
-  if (error) return <p className="text-destructive">Error: {error.message}</p>;
+  if (isInitialLoading) return <DashboardPageSkeleton />;
+  if (error && !hasTransactions) {
+    return <p className="text-destructive">Error: {error.message}</p>;
+  }
   if (!account) return null;
 
   return (
@@ -150,6 +145,25 @@ export const Dashboard: React.FC = () => {
           </Link>
         }
       />
+      {loadMoreError && (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-4 rounded-2xl border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          <div>
+            <p className="font-medium">Could not load more transactions</p>
+            <p className="mt-1">{loadMoreError.message}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadMore()}
+            disabled={txLoading}
+            className="rounded-full border border-destructive/30 px-3 py-1.5 font-medium transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {txLoading ? 'Retrying...' : 'Retry'}
+          </button>
+        </div>
+      )}
       {hasMore && (
         <div className="flex justify-center">
           <button

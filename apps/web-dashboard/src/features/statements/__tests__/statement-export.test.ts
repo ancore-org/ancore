@@ -179,7 +179,7 @@ describe('fetchStatementRows', () => {
           {
             id: 'row-1',
             amount: '142.50',
-            asset: 'USDC',
+            asset_code: 'USDC',
             counterparty: 'Acme Treasury',
             timestamp: row.timestamp,
             status: 'completed',
@@ -209,6 +209,39 @@ describe('fetchStatementRows', () => {
     expect(rows[0]).toMatchObject(row);
   });
 
+  it('composes the display asset from code and issuer and keeps missing amounts empty', async () => {
+    const issuer = 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN';
+    const fetcher = vi.fn(async () =>
+      Response.json({
+        rows: [
+          {
+            id: 'row-1',
+            amount: null,
+            asset_code: 'USDC',
+            asset_issuer: issuer,
+            counterparty: 'Acme Treasury',
+            timestamp: row.timestamp,
+            status: 'completed',
+            memo_or_reference: 'Invoice 1042',
+          },
+        ],
+        next_cursor: null,
+      })
+    );
+
+    const rows = await fetchStatementRows(
+      {
+        accountId: 'GABC1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890',
+        from: '2026-04-01T00:00:00.000Z',
+        to: '2026-04-30T23:59:59.999Z',
+      },
+      fetcher as unknown as typeof fetch
+    );
+
+    expect(rows[0].asset).toBe(`USDC:${issuer}`);
+    expect(rows[0].amount).toBe('');
+  });
+
   it('returns empty array when indexer returns no rows', async () => {
     const fetcher = vi.fn(async () => Response.json({ rows: [], next_cursor: null }));
 
@@ -233,7 +266,7 @@ describe('fetchStatementRows', () => {
             {
               id: 'r1',
               amount: '10',
-              asset: 'XLM',
+              asset_code: 'XLM',
               timestamp: '2026-04-01T00:00:00Z',
               status: 'completed',
             },
@@ -247,7 +280,7 @@ describe('fetchStatementRows', () => {
             {
               id: 'r2',
               amount: '20',
-              asset: 'USDC',
+              asset_code: 'USDC',
               timestamp: '2026-04-02T00:00:00Z',
               status: 'completed',
             },
@@ -334,7 +367,7 @@ describe('StatementExportService', () => {
           {
             id: 'row-1',
             amount: '142.50',
-            asset: 'USDC',
+            asset_code: 'USDC',
             counterparty: 'Acme Treasury',
             timestamp: row.timestamp,
             status: 'completed',
@@ -368,7 +401,7 @@ describe('StatementExportService', () => {
           {
             id: 'row-1',
             amount: '142.50',
-            asset: 'USDC',
+            asset_code: 'USDC',
             counterparty: 'Acme Treasury',
             timestamp: row.timestamp,
             status: 'completed',
@@ -405,7 +438,7 @@ describe('StatementExportService', () => {
           {
             id: 'row-1',
             amount: '142.50',
-            asset: 'USDC',
+            asset_code: 'USDC',
             counterparty: 'Acme Treasury',
             timestamp: row.timestamp,
             status: 'completed',

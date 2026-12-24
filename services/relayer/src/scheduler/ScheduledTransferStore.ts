@@ -3,6 +3,7 @@ import type {
   CreateScheduledTransferInput,
   ScheduledTransfer,
   ScheduledTransferExecutionLog,
+  ScheduledTransferExecutionPatch,
   ScheduledTransferStatus,
 } from './types';
 
@@ -35,6 +36,7 @@ export class ScheduledTransferStore {
       note: input.note,
       userApprovedAt: now,
       relayPayload: input.relayPayload,
+      transferPolicy: input.transferPolicy,
       consecutiveFailures: 0,
       createdAt: now,
       updatedAt: now,
@@ -110,11 +112,8 @@ export class ScheduledTransferStore {
 
   updateAfterExecution(
     id: string,
-    patch: Pick<
-      ScheduledTransfer,
-      'status' | 'nextRunAt' | 'lastExecutionAt' | 'consecutiveFailures'
-    >
-  ): ScheduledTransfer | undefined {
+    patch: ScheduledTransferExecutionPatch
+  ): ScheduledTransfer | undefined | Promise<ScheduledTransfer | undefined> {
     const transfer = this.transfers.get(id);
     if (!transfer) return undefined;
 
@@ -127,9 +126,18 @@ export class ScheduledTransferStore {
     return updated;
   }
 
+  hasPendingExecution(scheduledTransferId: string): boolean {
+    const existing = this.executions.get(scheduledTransferId) ?? [];
+    return existing.some((entry) => entry.outcome === 'pending');
+  }
+
   listDue(now: Date = new Date()): ScheduledTransfer[] {
     return [...this.transfers.values()].filter((transfer) => {
-      if (transfer.status !== 'active' || this.processing.has(transfer.id)) {
+      if (
+        transfer.status !== 'active' ||
+        this.processing.has(transfer.id) ||
+        this.hasPendingExecution(transfer.id)
+      ) {
         return false;
       }
       return new Date(transfer.nextRunAt).getTime() <= now.getTime();
@@ -138,9 +146,52 @@ export class ScheduledTransferStore {
 
   appendExecution(log: ScheduledTransferExecutionLog): ScheduledTransferExecutionLog {
     const existing = this.executions.get(log.scheduledTransferId) ?? [];
+    if (log.outcome === 'pending' && existing.some((entry) => entry.outcome === 'pending')) {
+      throw new Error(`Pending execution already exists for transfer ${log.scheduledTransferId}`);
+    }
     existing.unshift(log);
     this.executions.set(log.scheduledTransferId, existing);
     return log;
+  }
+
+  async completeExecution(
+    pendingExecutionId: string,
+    log: Omit<ScheduledTransferExecutionLog, 'id'>,
+    patch: ScheduledTransferExecutionPatch
+  ): Promise<{
+    execution: ScheduledTransferExecutionLog;
+    transfer: ScheduledTransfer | undefined;
+  }> {
+    const existing = this.executions.get(log.scheduledTransferId);
+    const pendingIndex = existing
+      ? existing.findIndex(
+          (entry) => entry.id === pendingExecutionId && entry.outcome === 'pending'
+        )
+      : -1;
+    if (!existing || pendingIndex === -1) {
+      throw new Error(`Pending execution ${pendingExecutionId} not found`);
+    }
+
+    const previousExecution = existing[pendingIndex];
+    const previousTransfer = this.transfers.get(log.scheduledTransferId);
+
+    try {
+      const transfer = await this.updateAfterExecution(log.scheduledTransferId, patch);
+      const execution: ScheduledTransferExecutionLog = {
+        ...previousExecution,
+        ...log,
+        id: pendingExecutionId,
+        nonce: log.nonce ?? previousExecution.nonce,
+      };
+      existing[pendingIndex] = execution;
+      return { execution, transfer };
+    } catch (err) {
+      existing[pendingIndex] = previousExecution;
+      if (previousTransfer !== undefined) {
+        this.transfers.set(log.scheduledTransferId, previousTransfer);
+      }
+      throw err;
+    }
   }
 
   listExecutions(scheduledTransferId: string): ScheduledTransferExecutionLog[] {

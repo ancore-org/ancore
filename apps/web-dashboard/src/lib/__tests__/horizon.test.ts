@@ -111,16 +111,25 @@ describe('horizon client', () => {
       expect(fetch).toHaveBeenCalledWith(`${env.VITE_HORIZON_URL}/accounts/${mockPublicKey}`);
     });
 
-    it('throws "Account not found" error on 404 response', async () => {
-      vi.mocked(fetch).mockResolvedValueOnce({
-        ok: false,
-        status: 404,
-        statusText: 'Not Found',
-      } as Response);
+    it('throws "Account not found" error on Horizon\'s 404 problem document (#1939)', async () => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        new Response(JSON.stringify({ status: 404, title: 'Resource Missing' }), {
+          status: 404,
+          statusText: 'Not Found',
+        })
+      );
 
       await expect(fetchAccountData(mockPublicKey)).rejects.toThrow(
         `Account not found: ${mockPublicKey}`
       );
+    });
+
+    it('throws a generic Horizon error for a 404 that is not a Horizon problem document (#1939)', async () => {
+      vi.mocked(fetch).mockResolvedValueOnce(
+        new Response('<html>Not Found</html>', { status: 404, statusText: 'Not Found' })
+      );
+
+      await expect(fetchAccountData(mockPublicKey)).rejects.toThrow('Horizon error: 404 Not Found');
     });
 
     it('throws "Horizon error" on non-200 error (e.g. 500)', async () => {

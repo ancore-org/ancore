@@ -2,6 +2,7 @@ import React from 'react';
 import { Card, CardContent, CardHeader, CardTitle, Badge, AddressDisplay } from '@ancore/ui-kit';
 import type { AccountData } from '../types/dashboard';
 import { useTableDensity } from '../contexts/TableDensityContext';
+import { formatAssetAmount } from '../lib/format-asset-amount';
 
 interface AccountSummaryProps {
   account: AccountData;
@@ -23,7 +24,7 @@ export const AccountSummary: React.FC<AccountSummaryProps> = ({ account }) => {
         </div>
         <div className="flex items-center justify-between">
           <span className="text-sm text-muted-foreground">Balance</span>
-          <span className="font-medium">{account.balance.toFixed(2)} XLM</span>
+          <span className="font-medium">{formatAssetAmount(account.balance)}</span>
         </div>
         <div className="flex items-center justify-between">
           <span className="text-sm text-muted-foreground">Status</span>
@@ -33,7 +34,13 @@ export const AccountSummary: React.FC<AccountSummaryProps> = ({ account }) => {
         </div>
         <div className="flex items-center justify-between">
           <span className="text-sm text-muted-foreground">Last Activity</span>
-          <span className="text-sm">{account.lastActivity.toLocaleDateString()}</span>
+          <span className="text-sm">
+            {account.lastActivity
+              ? account.lastActivity.toLocaleDateString()
+              : account.status === 'unfunded'
+                ? 'Never'
+                : 'Unknown'}
+          </span>
         </div>
       </CardContent>
     </Card>

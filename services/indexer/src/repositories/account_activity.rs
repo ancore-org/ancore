@@ -2,7 +2,7 @@ use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use lru::LruCache;
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 use std::num::NonZeroUsize;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -41,7 +41,6 @@ pub struct ActivityRecord {
 /// | `"native"`       | `"XLM"`    | `None`        |
 /// | `"USDC:GABC..."` | `"USDC"`   | `Some("GABC...")`|
 /// | `None`           | `None`     | `None`        |
-#[allow(dead_code)] // exercised by integration tests; ingest wiring lands separately
 pub fn normalize_asset(asset: Option<&str>) -> (Option<String>, Option<String>) {
     match asset {
         None => (None, None),
@@ -58,7 +57,6 @@ pub fn normalize_asset(asset: Option<&str>) -> (Option<String>, Option<String>) 
 
 /// Parameters for inserting a new activity record.
 #[derive(Debug, Clone)]
-#[allow(dead_code)] // exercised by integration tests; ingest wiring lands separately
 pub struct InsertActivity {
     pub account_id: String,
     pub activity_type: String,
@@ -69,6 +67,8 @@ pub struct InsertActivity {
     pub ledger_seq: i64,
     pub created_at: DateTime<Utc>,
     pub metadata: Option<serde_json::Value>,
+    /// RPC event id; part of the idempotency key (#1955).
+    pub event_id: String,
 }
 
 /// Insert a single activity record, deriving `asset_code`/`asset_issuer`
@@ -79,16 +79,19 @@ pub struct InsertActivity {
 /// activity (a worker restart replaying already-processed ledgers, or an
 /// overlapping backfill range) is a no-op rather than a duplicate row.
 /// Returns `None` when the row already existed.
-pub async fn insert_activity(db: &PgPool, params: &InsertActivity) -> Result<Option<Uuid>> {
+pub async fn insert_activity(
+    db: &mut PgConnection,
+    params: &InsertActivity,
+) -> Result<Option<Uuid>> {
     let (asset_code, asset_issuer) = normalize_asset(params.asset.as_deref());
 
     let id = Uuid::new_v4();
     let row = sqlx::query(
         "INSERT INTO account_activity \
          (id, account_id, activity_type, amount, asset, asset_code, asset_issuer, \
-          counterparty, tx_hash, ledger_seq, created_at, metadata) \
-         VALUES ($1, $2, $3, $4::numeric, $5, $6, $7, $8, $9, $10, $11, $12) \
-         ON CONFLICT (tx_hash, activity_type, ledger_seq) DO NOTHING \
+          counterparty, tx_hash, ledger_seq, created_at, metadata, event_id) \
+         VALUES ($1, $2, $3, $4::numeric, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
+         ON CONFLICT (tx_hash, activity_type, ledger_seq, event_id) DO NOTHING \
          RETURNING id",
     )
     .bind(id)
@@ -103,7 +106,8 @@ pub async fn insert_activity(db: &PgPool, params: &InsertActivity) -> Result<Opt
     .bind(params.ledger_seq)
     .bind(params.created_at)
     .bind(&params.metadata)
-    .fetch_optional(db)
+    .bind(&params.event_id)
+    .fetch_optional(&mut *db)
     .await?;
 
     // A successful ingest write advances the checkpoint, so cached reads are stale.
@@ -158,6 +162,51 @@ fn encode_cursor(created_at: DateTime<Utc>, id: Uuid) -> String {
     };
     let json = serde_json::to_string(&cursor).expect("Failed to serialize cursor");
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json)
+}
+
+/// Parse the timestamp stored in a keyset cursor as an RFC 3339 instant.
+///
+/// Binding a `DateTime<Utc>` lets sqlx send a `timestamptz` parameter. Binding
+/// the raw cursor string made Postgres compare `timestamptz` with `text`
+/// (error 42883), which surfaced as a 500 response (#1773).
+fn parse_cursor_timestamp(value: &str) -> Result<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(value)
+        .map(|dt| dt.with_timezone(&Utc))
+        .map_err(|_| ApiError::InvalidCursor("Invalid timestamp in cursor".to_string()))
+}
+
+#[cfg(test)]
+mod cursor_timestamp_tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn parses_rfc3339_cursor_timestamp() {
+        let parsed = parse_cursor_timestamp("2024-01-15T10:30:00Z").expect("valid timestamp");
+        assert_eq!(
+            parsed,
+            Utc.with_ymd_and_hms(2024, 1, 15, 10, 30, 0).unwrap()
+        );
+    }
+
+    #[test]
+    fn parses_offset_timestamps_in_utc() {
+        let parsed =
+            parse_cursor_timestamp("2024-01-15T12:30:00.500+02:00").expect("valid timestamp");
+        assert_eq!(
+            parsed,
+            Utc.with_ymd_and_hms(2024, 1, 15, 10, 30, 0).unwrap()
+                + chrono::Duration::milliseconds(500)
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_cursor_timestamps() {
+        assert!(matches!(
+            parse_cursor_timestamp("not-a-timestamp"),
+            Err(ApiError::InvalidCursor(_))
+        ));
+    }
 }
 
 /// Decode cursor to extract created_at and id
@@ -346,8 +395,13 @@ pub async fn get_account_activity(
     // Apply cursor condition (keyset pagination)
     if let Some(ref decoded) = decoded_after {
         query.push(" AND (created_at, id) < (");
+<<<<<<< HEAD
         query.push_bind(decoded.t.clone());
+        query.push("::timestamptz, ");
+=======
+        query.push_bind(parse_cursor_timestamp(&decoded.t)?);
         query.push(", ");
+>>>>>>> origin/main
         query.push_bind(
             Uuid::parse_str(&decoded.i)
                 .map_err(|_| ApiError::InvalidCursor("Invalid UUID in cursor".to_string()))?,
@@ -355,8 +409,13 @@ pub async fn get_account_activity(
         query.push(")");
     } else if let Some(ref decoded) = decoded_before {
         query.push(" AND (created_at, id) > (");
+<<<<<<< HEAD
         query.push_bind(decoded.t.clone());
+        query.push("::timestamptz, ");
+=======
+        query.push_bind(parse_cursor_timestamp(&decoded.t)?);
         query.push(", ");
+>>>>>>> origin/main
         query.push_bind(
             Uuid::parse_str(&decoded.i)
                 .map_err(|_| ApiError::InvalidCursor("Invalid UUID in cursor".to_string()))?,
@@ -375,8 +434,19 @@ pub async fn get_account_activity(
     }
 
     if let Some(ref asset) = filter.asset {
-        query.push(" AND asset = ");
-        query.push_bind(asset);
+        let (asset_code, asset_issuer) = if asset == "native" {
+            ("XLM", None)
+        } else if let Some((code, issuer)) = asset.split_once(':') {
+            (code, Some(issuer))
+        } else {
+            (asset.as_str(), None)
+        };
+        query.push(" AND asset_code = ");
+        query.push_bind(asset_code);
+        if let Some(issuer) = asset_issuer {
+            query.push(" AND asset_issuer = ");
+            query.push_bind(issuer);
+        }
     }
 
     if let Some(ref counterparty) = filter.counterparty {
@@ -404,17 +474,30 @@ pub async fn get_account_activity(
         query.push_bind(to_date);
     }
 
+<<<<<<< HEAD
+    // Order by and limit. For the `before` direction we query ascending so that
+    // the rows immediately preceding the cursor are selected, then reverse the
+    // page back into the canonical DESC order.
+    let is_before = decoded_before.is_some();
+    if is_before {
+=======
+    // Backward pagination asks for rows newer than the cursor. Query them in
+    // ascending order so LIMIT keeps the rows closest to the cursor, then
+    // reverse the page back into descending order for the response.
+    let is_backward = decoded_before.is_some();
+
     // Order by and limit
-    query.push(" ORDER BY created_at DESC, id DESC LIMIT ");
+    if is_backward {
+>>>>>>> origin/main
+        query.push(" ORDER BY created_at ASC, id ASC LIMIT ");
+    } else {
+        query.push(" ORDER BY created_at DESC, id DESC LIMIT ");
+    }
     query.push(effective_limit + 1); // Fetch one extra to detect next page
 
     // Build and execute query — parameters are already bound via push_bind above.
-    let rows = query.build().fetch_all(db).await?;
+    let mut rows = query.build().fetch_all(db).await?;
 
-    // Determine if there's a next page
-    let has_next_page = rows.len() > effective_limit as usize;
-
-    // Remove extra item if present
     let map_row = |row: &sqlx::postgres::PgRow| ActivityRecord {
         id: row.get("id"),
         account_id: row.get("account_id"),
@@ -430,14 +513,16 @@ pub async fn get_account_activity(
         metadata: row.get("metadata"),
     };
 
-    let items: Vec<ActivityRecord> = if has_next_page {
-        rows[..effective_limit as usize]
-            .iter()
-            .map(map_row)
-            .collect()
-    } else {
-        rows.iter().map(map_row).collect()
-    };
+<<<<<<< HEAD
+    if has_next_page {
+        rows.truncate(effective_limit as usize);
+    }
+
+    let mut items: Vec<ActivityRecord> = rows.iter().map(map_row).collect();
+
+    if is_before {
+        items.reverse();
+    }
 
     // Generate cursors
     let next_cursor = has_next_page
@@ -448,16 +533,20 @@ pub async fn get_account_activity(
         })
         .flatten();
 
-    let prev_cursor = decoded_after
-        .is_some()
-        .then(|| {
-            items
-                .first()
-                .map(|item| encode_cursor(item.created_at, item.id))
-        })
-        .flatten();
+    let prev_cursor = items
+        .first()
+        .map(|item| encode_cursor(item.created_at, item.id));
 
     let has_previous_page = prev_cursor.is_some();
+=======
+    let mapped_rows: Vec<ActivityRecord> = rows.iter().map(map_row).collect();
+    let (items, has_next_page, next_cursor, has_previous_page, prev_cursor) = build_activity_page(
+        mapped_rows,
+        effective_limit as usize,
+        is_backward,
+        decoded_after.is_some(),
+    );
+>>>>>>> origin/main
 
     let result = PageResult {
         items,
@@ -468,6 +557,76 @@ pub async fn get_account_activity(
     };
     store_cached_account_activity(&cache_key, &result);
     Ok(result)
+}
+
+fn build_activity_page(
+    mut rows: Vec<ActivityRecord>,
+    limit: usize,
+    is_backward: bool,
+    has_after_cursor: bool,
+) -> (
+    Vec<ActivityRecord>,
+    bool,
+    Option<String>,
+    bool,
+    Option<String>,
+) {
+    let has_more_rows = rows.len() > limit;
+
+    if is_backward {
+        let mut page: Vec<ActivityRecord> = if has_more_rows {
+            rows.drain(..limit).collect()
+        } else {
+            rows
+        };
+        page.reverse();
+        let has_previous_page = has_more_rows;
+        let prev_cursor = has_previous_page
+            .then(|| {
+                page.first()
+                    .map(|item| encode_cursor(item.created_at, item.id))
+            })
+            .flatten();
+        let has_next_page = !page.is_empty();
+        let next_cursor = has_next_page
+            .then(|| {
+                page.last()
+                    .map(|item| encode_cursor(item.created_at, item.id))
+            })
+            .flatten();
+        (
+            page,
+            has_next_page,
+            next_cursor,
+            has_previous_page,
+            prev_cursor,
+        )
+    } else {
+        if has_more_rows {
+            rows.truncate(limit);
+        }
+        let has_next_page = has_more_rows;
+        let next_cursor = has_next_page
+            .then(|| {
+                rows.last()
+                    .map(|item| encode_cursor(item.created_at, item.id))
+            })
+            .flatten();
+        let prev_cursor = has_after_cursor
+            .then(|| {
+                rows.first()
+                    .map(|item| encode_cursor(item.created_at, item.id))
+            })
+            .flatten();
+        let has_previous_page = prev_cursor.is_some();
+        (
+            rows,
+            has_next_page,
+            next_cursor,
+            has_previous_page,
+            prev_cursor,
+        )
+    }
 }
 
 /// Get a single activity by ID, scoped to account_id
@@ -769,6 +928,82 @@ mod tests {
         cache.insert("acct".to_string(), "1".to_string(), now);
         cache.invalidate_all();
         assert!(cache.get("acct", now).is_none());
+    }
+
+    fn sample_activity(index: i64) -> super::ActivityRecord {
+        use chrono::{Duration, TimeZone, Utc};
+        use uuid::Uuid;
+
+        super::ActivityRecord {
+            id: Uuid::from_u128(index as u128),
+            account_id: "GACCOUNT".to_string(),
+            activity_type: "transfer".to_string(),
+            amount: None,
+            asset: None,
+            asset_code: None,
+            asset_issuer: None,
+            counterparty: None,
+            tx_hash: format!("tx-{index}"),
+            ledger_seq: index,
+            created_at: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()
+                + Duration::seconds(index),
+            metadata: None,
+        }
+    }
+
+    #[test]
+    fn backward_page_returns_rows_immediately_before_cursor() {
+        // Query returns rows newer than the cursor in ascending order.
+        let rows: Vec<_> = (16..=26).map(sample_activity).collect();
+        let (items, has_next, next_cursor, has_prev, prev_cursor) =
+            super::build_activity_page(rows, 10, true, false);
+
+        let ids: Vec<i64> = items.iter().map(|item| item.ledger_seq).collect();
+        assert_eq!(ids, (16..=25).rev().collect::<Vec<_>>());
+        assert!(has_prev);
+        assert_eq!(
+            prev_cursor,
+            Some(super::encode_cursor(items[0].created_at, items[0].id))
+        );
+        assert!(has_next);
+        assert_eq!(
+            next_cursor,
+            Some(super::encode_cursor(items[9].created_at, items[9].id))
+        );
+    }
+
+    #[test]
+    fn backward_page_reports_no_previous_page_at_the_start() {
+        let rows: Vec<_> = (26..=35).map(sample_activity).collect();
+        let (items, has_next, next_cursor, has_prev, prev_cursor) =
+            super::build_activity_page(rows, 10, true, false);
+
+        let ids: Vec<i64> = items.iter().map(|item| item.ledger_seq).collect();
+        assert_eq!(ids, (26..=35).rev().collect::<Vec<_>>());
+        assert!(!has_prev);
+        assert!(prev_cursor.is_none());
+        assert!(has_next);
+        assert_eq!(
+            next_cursor,
+            Some(super::encode_cursor(items[9].created_at, items[9].id))
+        );
+    }
+
+    #[test]
+    fn forward_page_keeps_cursor_metadata() {
+        let rows: Vec<_> = (6..=15).rev().map(sample_activity).collect();
+        let (items, has_next, next_cursor, has_prev, prev_cursor) =
+            super::build_activity_page(rows, 10, false, true);
+
+        let ids: Vec<i64> = items.iter().map(|item| item.ledger_seq).collect();
+        assert_eq!(ids, (6..=15).rev().collect::<Vec<_>>());
+        assert!(!has_next);
+        assert!(next_cursor.is_none());
+        assert!(has_prev);
+        assert_eq!(
+            prev_cursor,
+            Some(super::encode_cursor(items[0].created_at, items[0].id))
+        );
     }
 
     #[test]

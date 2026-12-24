@@ -54,8 +54,14 @@ impl EventSink for PostgresEventSink {
                 "data": event.raw.data,
             });
 
+            let mut transaction = self
+                .pool
+                .begin()
+                .await
+                .map_err(|e| anyhow::anyhow!("begin event transaction: {e}"))?;
+
             insert_contract_event(
-                &self.pool,
+                &mut *transaction,
                 &InsertContractEvent {
                     contract_address: event.contract_id.clone(),
                     account_id: event.account_id.clone(),
@@ -64,13 +70,14 @@ impl EventSink for PostgresEventSink {
                     timestamp: event.occurred_at,
                     tx_hash: event.tx_hash.clone(),
                     data,
+                    event_id: event.raw.event_id.clone(),
                 },
             )
             .await
             .map_err(|e| anyhow::anyhow!("insert_contract_event: {e}"))?;
 
             let insert_result = insert_activity(
-                &self.pool,
+                &mut *transaction,
                 &InsertActivity {
                     account_id: event.account_id.clone(),
                     activity_type: event.kind.to_string(),
@@ -81,6 +88,7 @@ impl EventSink for PostgresEventSink {
                     ledger_seq: i64::from(event.ledger_seq),
                     created_at: event.occurred_at,
                     metadata: None,
+                    event_id: event.raw.event_id.clone(),
                 },
             )
             .await
@@ -98,6 +106,11 @@ impl EventSink for PostgresEventSink {
                     "account_activity row already existed (idempotent replay)"
                 );
             }
+
+            transaction
+                .commit()
+                .await
+                .map_err(|e| anyhow::anyhow!("commit event transaction: {e}"))?;
         }
         Ok(())
     }
@@ -144,6 +157,7 @@ mod tests {
             asset: Some("native".into()),
             counterparty: Some("GCOUNTERPARTY0000000000000000000000000000000000000".into()),
             raw: RawEvent {
+                event_id: String::new(),
                 ledger_seq,
                 ledger_close_time: Utc::now(),
                 tx_hash: tx_hash.into(),
@@ -183,6 +197,42 @@ mod tests {
 
     #[tokio::test]
     #[ignore] // Requires test database
+    async fn two_distinct_events_of_one_type_in_one_transaction_both_persist() {
+        // #1955: the second transfer used to collapse into the first on
+        // (tx_hash, type, ledger). Distinct RPC event ids keep both rows.
+        let pool = setup_test_db().await;
+        let tx_hash = format!("{:0>64}", "sinktest3");
+        let mut first = make_event(&tx_hash, 900_003);
+        first.raw.event_id = "0000900003-0000000001".into();
+        let mut second = make_event(&tx_hash, 900_003);
+        second.raw.event_id = "0000900003-0000000002".into();
+
+        let mut sink = PostgresEventSink::new(pool.clone());
+        sink.persist(&[first.clone(), second.clone()])
+            .await
+            .unwrap();
+        // Replaying both must add nothing.
+        sink.persist(&[first, second]).await.unwrap();
+
+        let contract_event_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM contract_events WHERE tx_hash = $1")
+                .bind(&tx_hash)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let activity_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM account_activity WHERE tx_hash = $1")
+                .bind(&tx_hash)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+
+        assert_eq!(contract_event_count, 2, "both events must persist");
+        assert_eq!(activity_count, 2, "both activities must persist");
+    }
+
+    #[tokio::test]
+    #[ignore] // Requires test database
     async fn persist_is_idempotent_on_replay() {
         let pool = setup_test_db().await;
         let tx_hash = format!("{:0>64}", "sinktest2");
@@ -211,6 +261,29 @@ mod tests {
         assert_eq!(
             contract_event_count, 1,
             "replay must not create a duplicate row"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore] // Requires test database
+    async fn persist_rolls_back_contract_event_when_activity_insert_fails() {
+        let pool = setup_test_db().await;
+        let tx_hash = format!("{:0>64}", "sinktest-rollback");
+        let mut event = make_event(&tx_hash, 900_003);
+        event.amount = Some("not-a-number".into());
+
+        let mut sink = PostgresEventSink::new(pool.clone());
+        assert!(sink.persist(&[event]).await.is_err());
+
+        let contract_event_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM contract_events WHERE tx_hash = $1")
+                .bind(&tx_hash)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            contract_event_count, 0,
+            "failed event must roll back both writes"
         );
     }
 }
