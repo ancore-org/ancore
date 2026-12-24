@@ -390,15 +390,9 @@ async fn test_pagination_backward_with_cursor_before() {
 
 #[tokio::test]
 #[ignore]
-<<<<<<< HEAD
-async fn test_pagination_backward_three_pages() {
-    /// Verify cursor_before from page 3 returns page 2 (not page 1), and that a
-    /// backward walk from the last page visits every page exactly once.
-=======
 async fn test_pagination_backward_three_page_walk() {
     /// Verify cursor_before returns the immediately previous page, so walking
     /// backward from page 3 visits page 2 then page 1 without skipping.
->>>>>>> origin/main
     let (app, pool) = setup_test_app().await;
 
     let account_id = "GABC1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890";
@@ -406,13 +400,8 @@ async fn test_pagination_backward_three_page_walk() {
         .with_ymd_and_hms(2024, 1, 15, 10, 30, 0)
         .unwrap();
 
-<<<<<<< HEAD
-    // Insert 25 records -> pages of 10, 10, 5
-    for i in 0..25 {
-=======
     // Insert 35 records so three full pages of 10 exist.
     for i in 0..35 {
->>>>>>> origin/main
         insert_test_activity(
             &pool,
             account_id,
@@ -423,113 +412,6 @@ async fn test_pagination_backward_three_page_walk() {
         .await;
     }
 
-<<<<<<< HEAD
-    // Walk forward through all pages, recording the ids of each page.
-    let mut forward_pages: Vec<Vec<String>> = Vec::new();
-    let mut cursor: Option<String> = None;
-
-    loop {
-        let uri = if let Some(c) = &cursor {
-            format!(
-                "/api/v1/accounts/{}/activity?limit=10&cursor_after={}",
-                account_id, c
-            )
-        } else {
-            format!("/api/v1/accounts/{}/activity?limit=10", account_id)
-        };
-
-        let response = app
-            .clone()
-            .oneshot(Request::builder().uri(&uri).body(Body::empty()).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-
-        let body = response_body_bytes(response).await;
-        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-
-        let page_ids: Vec<String> = json["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| item["id"].as_str().unwrap().to_string())
-            .collect();
-        forward_pages.push(page_ids);
-
-        if !json["pagination"]["has_next_page"].as_bool().unwrap() {
-            break;
-        }
-        cursor = json["pagination"]["next_cursor"]
-            .as_str()
-            .map(|s| s.to_string());
-    }
-
-    assert_eq!(forward_pages.len(), 3, "expected 3 forward pages");
-    assert_eq!(forward_pages[0].len(), 10);
-    assert_eq!(forward_pages[1].len(), 10);
-    assert_eq!(forward_pages[2].len(), 5);
-
-    // Fetch page 3 directly via cursor_after from page 2's next_cursor.
-    let page2_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri(&format!(
-                    "/api/v1/accounts/{}/activity?limit=10&cursor_after={}",
-                    account_id,
-                    forward_pages[0].last().unwrap()
-                ))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let page2_body = response_body_bytes(page2_response).await;
-    let page2_json: serde_json::Value = serde_json::from_slice(&page2_body).unwrap();
-    let page2_next_cursor = page2_json["pagination"]["next_cursor"]
-        .as_str()
-        .unwrap()
-        .to_string();
-
-    let page3_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri(&format!(
-                    "/api/v1/accounts/{}/activity?limit=10&cursor_after={}",
-                    account_id, page2_next_cursor
-                ))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let page3_body = response_body_bytes(page3_response).await;
-    let page3_json: serde_json::Value = serde_json::from_slice(&page3_body).unwrap();
-    let page3_prev_cursor = page3_json["pagination"]["prev_cursor"]
-        .as_str()
-        .expect("prev_cursor should be present on page 3")
-        .to_string();
-
-    // cursor_before from page 3 must return page 2, not page 1.
-    let back_response = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri(&format!(
-                    "/api/v1/accounts/{}/activity?limit=10&cursor_before={}",
-                    account_id, page3_prev_cursor
-                ))
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(back_response.status(), StatusCode::OK);
-    let back_body = response_body_bytes(back_response).await;
-    let back_json: serde_json::Value = serde_json::from_slice(&back_body).unwrap();
-    let back_ids: Vec<String> = back_json["data"]
-=======
     let get_page = |uri: String| {
         let app = app.clone();
         async move {
@@ -545,84 +427,11 @@ async fn test_pagination_backward_three_page_walk() {
 
     let page1 = get_page(format!("/api/v1/accounts/{}/activity?limit=10", account_id)).await;
     let page1_ids: Vec<String> = page1["data"]
->>>>>>> origin/main
         .as_array()
         .unwrap()
         .iter()
         .map(|item| item["id"].as_str().unwrap().to_string())
         .collect();
-<<<<<<< HEAD
-
-    assert_eq!(
-        back_ids, forward_pages[1],
-        "cursor_before from page 3 should return page 2"
-    );
-    assert_ne!(
-        back_ids, forward_pages[0],
-        "cursor_before from page 3 must not return page 1"
-    );
-
-    // Backward walk from the last page must visit every page exactly once.
-    let mut backward_pages: Vec<Vec<String>> = Vec::new();
-    let mut before_cursor = Some(page3_prev_cursor);
-
-    while let Some(c) = before_cursor {
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(&format!(
-                        "/api/v1/accounts/{}/activity?limit=10&cursor_before={}",
-                        account_id, c
-                    ))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-
-        let body = response_body_bytes(response).await;
-        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-
-        let page_ids: Vec<String> = json["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| item["id"].as_str().unwrap().to_string())
-            .collect();
-        backward_pages.push(page_ids);
-
-        if !json["pagination"]["has_previous_page"].as_bool().unwrap() {
-            break;
-        }
-        before_cursor = json["pagination"]["prev_cursor"]
-            .as_str()
-            .map(|s| s.to_string());
-    }
-
-    // Backward walk should yield page 2 then page 1.
-    assert_eq!(backward_pages.len(), 2, "expected 2 backward pages");
-    assert_eq!(backward_pages[0], forward_pages[1]);
-    assert_eq!(backward_pages[1], forward_pages[0]);
-
-    // Every page visited exactly once across the full backward walk.
-    let mut visited: Vec<&String> = Vec::new();
-    visited.extend(forward_pages[2].iter());
-    for page in &backward_pages {
-        visited.extend(page.iter());
-    }
-    let unique_count = visited
-        .iter()
-        .collect::<std::collections::HashSet<_>>()
-        .len();
-    assert_eq!(visited.len(), 25, "expected 25 records in backward walk");
-    assert_eq!(
-        visited.len(),
-        unique_count,
-        "backward walk must not visit any record twice"
-    );
-=======
     assert_eq!(page1_ids.len(), 10);
 
     let page2 = get_page(format!(
@@ -699,7 +508,6 @@ async fn test_pagination_backward_three_page_walk() {
     visited.extend(back_page1_ids);
     let unique: std::collections::HashSet<_> = visited.iter().collect();
     assert_eq!(unique.len(), visited.len());
->>>>>>> origin/main
 }
 
 // ── Filter Combination Tests ──────────────────────────────────────────

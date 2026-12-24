@@ -395,13 +395,8 @@ pub async fn get_account_activity(
     // Apply cursor condition (keyset pagination)
     if let Some(ref decoded) = decoded_after {
         query.push(" AND (created_at, id) < (");
-<<<<<<< HEAD
-        query.push_bind(decoded.t.clone());
-        query.push("::timestamptz, ");
-=======
         query.push_bind(parse_cursor_timestamp(&decoded.t)?);
         query.push(", ");
->>>>>>> origin/main
         query.push_bind(
             Uuid::parse_str(&decoded.i)
                 .map_err(|_| ApiError::InvalidCursor("Invalid UUID in cursor".to_string()))?,
@@ -409,13 +404,8 @@ pub async fn get_account_activity(
         query.push(")");
     } else if let Some(ref decoded) = decoded_before {
         query.push(" AND (created_at, id) > (");
-<<<<<<< HEAD
-        query.push_bind(decoded.t.clone());
-        query.push("::timestamptz, ");
-=======
         query.push_bind(parse_cursor_timestamp(&decoded.t)?);
         query.push(", ");
->>>>>>> origin/main
         query.push_bind(
             Uuid::parse_str(&decoded.i)
                 .map_err(|_| ApiError::InvalidCursor("Invalid UUID in cursor".to_string()))?,
@@ -474,13 +464,6 @@ pub async fn get_account_activity(
         query.push_bind(to_date);
     }
 
-<<<<<<< HEAD
-    // Order by and limit. For the `before` direction we query ascending so that
-    // the rows immediately preceding the cursor are selected, then reverse the
-    // page back into the canonical DESC order.
-    let is_before = decoded_before.is_some();
-    if is_before {
-=======
     // Backward pagination asks for rows newer than the cursor. Query them in
     // ascending order so LIMIT keeps the rows closest to the cursor, then
     // reverse the page back into descending order for the response.
@@ -488,7 +471,6 @@ pub async fn get_account_activity(
 
     // Order by and limit
     if is_backward {
->>>>>>> origin/main
         query.push(" ORDER BY created_at ASC, id ASC LIMIT ");
     } else {
         query.push(" ORDER BY created_at DESC, id DESC LIMIT ");
@@ -513,32 +495,6 @@ pub async fn get_account_activity(
         metadata: row.get("metadata"),
     };
 
-<<<<<<< HEAD
-    if has_next_page {
-        rows.truncate(effective_limit as usize);
-    }
-
-    let mut items: Vec<ActivityRecord> = rows.iter().map(map_row).collect();
-
-    if is_before {
-        items.reverse();
-    }
-
-    // Generate cursors
-    let next_cursor = has_next_page
-        .then(|| {
-            items
-                .last()
-                .map(|item| encode_cursor(item.created_at, item.id))
-        })
-        .flatten();
-
-    let prev_cursor = items
-        .first()
-        .map(|item| encode_cursor(item.created_at, item.id));
-
-    let has_previous_page = prev_cursor.is_some();
-=======
     let mapped_rows: Vec<ActivityRecord> = rows.iter().map(map_row).collect();
     let (items, has_next_page, next_cursor, has_previous_page, prev_cursor) = build_activity_page(
         mapped_rows,
@@ -546,7 +502,6 @@ pub async fn get_account_activity(
         is_backward,
         decoded_after.is_some(),
     );
->>>>>>> origin/main
 
     let result = PageResult {
         items,
