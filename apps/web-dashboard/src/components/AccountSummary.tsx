@@ -34,7 +34,13 @@ export const AccountSummary: React.FC<AccountSummaryProps> = ({ account }) => {
         </div>
         <div className="flex items-center justify-between">
           <span className="text-sm text-muted-foreground">Last Activity</span>
-          <span className="text-sm">{account.lastActivity.toLocaleDateString()}</span>
+          <span className="text-sm">
+            {account.lastActivity
+              ? account.lastActivity.toLocaleDateString()
+              : account.status === 'unfunded'
+                ? 'Never'
+                : 'Unknown'}
+          </span>
         </div>
       </CardContent>
     </Card>
