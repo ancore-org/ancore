@@ -176,7 +176,21 @@ describe('AccountSelector', () => {
 
     await user.click(screen.getByRole('button', { name: /select account/i }));
 
-    expect(screen.getByText(/Balance: 1250.75.*Status: active/)).toBeInTheDocument();
-    expect(screen.getByText(/Balance: 845.20.*Status: active/)).toBeInTheDocument();
+    expect(screen.getByText(/Balance: 1,250\.75.*Status: active/)).toBeInTheDocument();
+    expect(screen.getByText(/Balance: 845\.2.*Status: active/)).toBeInTheDocument();
+  });
+
+  it('renders sub-cent balances without rounding them to zero', async () => {
+    render(
+      <AccountSelector
+        {...defaultProps}
+        accounts={[{ ...mockAccounts[0], balance: 0.004 }]}
+        currentAccount={null}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: /select account/i }));
+
+    expect(screen.getByText(/Balance: 0\.004.*Status: active/)).toBeInTheDocument();
   });
 });

@@ -2,12 +2,14 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  AuthRequiredError,
   DashboardAuthProvider,
   DASHBOARD_SESSION_STORAGE_KEY,
   readDashboardSession,
   useDashboardAuth,
   type DashboardSession,
 } from '../session';
+import { fetchInvoicesByCreator } from '../../services/invoice-service';
 
 function AuthProbe() {
   const { session, status, isBootstrapped, login, logout, refreshSession } = useDashboardAuth();
@@ -95,6 +97,7 @@ describe('DashboardAuthProvider', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -118,6 +121,19 @@ describe('DashboardAuthProvider', () => {
 
     expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated');
     expect(screen.getByTestId('display-name')).toHaveTextContent('none');
+  });
+
+  it('requires a session token before an invoice request reaches fetch', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderProvider();
+    await flushEffects();
+
+    await expect(fetchInvoicesByCreator('G'.padEnd(56, 'A'))).rejects.toBeInstanceOf(
+      AuthRequiredError
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('signs out and removes storage for an expired session', async () => {

@@ -11,7 +11,6 @@ import {
   FileText,
   Shield,
   Info,
-  Bell,
   Usb,
   QrCode,
 } from 'lucide-react';
@@ -27,7 +26,6 @@ import { AccountQrScreen } from './AccountQrScreen';
 import { useAccountStore } from '../../stores/account';
 import { useSettings } from '../../hooks/useSettings';
 import { DASHBOARD_SETTINGS_STORAGE_KEY } from '../../state/dashboard-settings';
-import { useToast } from '@ancore/ui-kit';
 import type { Network } from '@ancore/types';
 import { useSettingsStore } from '../../stores/settings';
 import { useHardwareWalletStore } from '../../stores/hardware-wallet';
@@ -287,37 +285,7 @@ export function SettingsScreen() {
             onClick={() => setView('about')}
           />
         </SettingsGroup>
-
-        <ToastDemo />
       </div>
     </div>
-  );
-}
-
-function ToastDemo() {
-  const { t } = useTranslation();
-  const { toast } = useToast();
-
-  return (
-    <SettingsGroup title={t('settings.groups.notificationsDemo')}>
-      <SettingItem
-        label={t('settings.toastDemo.success.label')}
-        description={t('settings.toastDemo.success.description')}
-        icon={<Bell className="h-4 w-4" />}
-        onClick={() => toast(t('settings.toastDemo.success.message'), 'success')}
-      />
-      <SettingItem
-        label={t('settings.toastDemo.error.label')}
-        description={t('settings.toastDemo.error.description')}
-        icon={<Bell className="h-4 w-4" />}
-        onClick={() => toast(t('settings.toastDemo.error.message'), 'error')}
-      />
-      <SettingItem
-        label={t('settings.toastDemo.info.label')}
-        description={t('settings.toastDemo.info.description')}
-        icon={<Bell className="h-4 w-4" />}
-        onClick={() => toast(t('settings.toastDemo.info.message'), 'info')}
-      />
-    </SettingsGroup>
   );
 }

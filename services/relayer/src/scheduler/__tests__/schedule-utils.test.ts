@@ -82,5 +82,53 @@ describe('schedule-utils', () => {
       const next = computeNextRunAt(from, 'monthly');
       expect(next?.toISOString()).toBe('2027-01-31T12:00:00.000Z');
     });
+
+    it('keeps a Jan 31 anchor after the February clamp', () => {
+      const anchor = new Date('2025-01-31T12:00:00.000Z');
+      const february = computeNextRunAt(anchor, 'monthly', undefined, anchor);
+      expect(february?.toISOString()).toBe('2025-02-28T12:00:00.000Z');
+
+      const march = computeNextRunAt(
+        february as Date,
+        'monthly',
+        undefined,
+        anchor
+      );
+      expect(march?.toISOString()).toBe('2025-03-31T12:00:00.000Z');
+    });
+
+    it('accepts an explicit anchor day number', () => {
+      const february = new Date('2025-02-28T12:00:00.000Z');
+      const march = computeNextRunAt(february, 'monthly', undefined, 31);
+      expect(march?.toISOString()).toBe('2025-03-31T12:00:00.000Z');
+    });
+
+    it('preserves a Feb 29 anchor across non-leap and leap years', () => {
+      const anchor = new Date('2024-02-29T09:00:00.000Z');
+
+      const february2028 = computeNextRunAt(
+        new Date('2028-01-29T09:00:00.000Z'),
+        'monthly',
+        undefined,
+        anchor
+      );
+      expect(february2028?.toISOString()).toBe('2028-02-29T09:00:00.000Z');
+
+      const march = computeNextRunAt(
+        new Date('2025-02-28T09:00:00.000Z'),
+        'monthly',
+        undefined,
+        anchor
+      );
+      expect(march?.toISOString()).toBe('2025-03-29T09:00:00.000Z');
+
+      const nonLeapFebruary = computeNextRunAt(
+        new Date('2025-01-29T09:00:00.000Z'),
+        'monthly',
+        undefined,
+        anchor
+      );
+      expect(nonLeapFebruary?.toISOString()).toBe('2025-02-28T09:00:00.000Z');
+    });
   });
 });

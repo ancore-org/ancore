@@ -1,4 +1,5 @@
 import { SecureStorageManager } from '@ancore/core-sdk';
+import { decryptSecretKey, type EncryptedSecretKeyPayload } from '@ancore/crypto';
 
 import { createSecureStoreAdapter } from '../storage/secure-store-factory';
 import { createMobileSecureStorageManager } from './mobile-storage-manager';
@@ -69,7 +70,67 @@ export async function unlockSharedStorageManager(password: string): Promise<bool
     );
   }
 
+  try {
+    await migrateEncryptedKeyMaterial(manager, password);
+  } catch (error) {
+    console.warn(
+      '[vault] encrypted key material migration failed; existing accounts left unchanged',
+      error
+    );
+  }
+
   return true;
+}
+
+/**
+ * Earlier onboarding stored `encryptedMnemonic` inside the already-encrypted
+ * `vault_accounts` record. The signing path cannot decrypt that inner payload,
+ * so rewrite it as the plaintext mnemonic while the password is available.
+ */
+async function migrateEncryptedKeyMaterial(
+  manager: StorageManagerInstance,
+  password: string
+): Promise<void> {
+  interface StoredAccountRecord {
+    secret?: { keyMaterial?: string };
+  }
+
+  const records = await manager.getItem<Record<string, StoredAccountRecord>>('vault_accounts');
+  if (!records) {
+    return;
+  }
+
+  let changed = false;
+  for (const record of Object.values(records)) {
+    const keyMaterial = record?.secret?.keyMaterial;
+    if (typeof keyMaterial !== 'string' || !keyMaterial.startsWith('{')) {
+      continue;
+    }
+
+    let payload: EncryptedSecretKeyPayload;
+    try {
+      payload = JSON.parse(keyMaterial) as EncryptedSecretKeyPayload;
+    } catch {
+      continue;
+    }
+
+    if (!payload || typeof payload.ciphertext !== 'string') {
+      continue;
+    }
+
+    try {
+      if (record.secret) {
+        record.secret.keyMaterial = await decryptSecretKey(payload, password);
+        changed = true;
+      }
+    } catch (error) {
+      console.warn('[vault] failed to decrypt stored key material', error);
+    }
+  }
+
+  if (changed) {
+    await manager.saveItem('vault_accounts', records);
+  }
 }
 
 const MASTER_SALT_KEY = 'master_salt';

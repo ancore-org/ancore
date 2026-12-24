@@ -8,6 +8,7 @@ import type { CreateInvoiceInput } from '@ancore/types';
 import { stellarAddressError } from '../../lib/address-validation';
 
 interface CreateInvoiceProps {
+  accountAddress: string;
   onSubmit: (data: CreateInvoiceInput) => Promise<void>;
   onCancel?: () => void;
 }
@@ -82,7 +83,7 @@ function InvoiceFields({ onCancel }: { onCancel?: () => void }) {
   );
 }
 
-export function CreateInvoice({ onSubmit, onCancel }: CreateInvoiceProps) {
+export function CreateInvoice({ accountAddress, onSubmit, onCancel }: CreateInvoiceProps) {
   return (
     <Card>
       <CardHeader>
@@ -92,7 +93,7 @@ export function CreateInvoice({ onSubmit, onCancel }: CreateInvoiceProps) {
         <Form
           onSubmit={onSubmit}
           validationSchema={createInvoiceSchema}
-          defaultValues={{ asset: 'XLM' } as Partial<CreateInvoiceInput>}
+          defaultValues={{ accountAddress, asset: 'XLM' }}
         >
           <InvoiceFields onCancel={onCancel} />
         </Form>

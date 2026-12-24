@@ -22,6 +22,12 @@ describe('formatAssetAmountValue', () => {
     expect(formatAssetAmountValue(1234567.891)).toBe('1,234,567.891');
   });
 
+  it('formats sub-cent, whole, and long balances for display', () => {
+    expect(formatAssetAmountValue(0.004)).toBe('0.004');
+    expect(formatAssetAmountValue(1)).toBe('1');
+    expect(formatAssetAmountValue(1234.5678901)).toBe('1,234.5678901');
+  });
+
   it('returns a placeholder for non-finite amounts', () => {
     expect(formatAssetAmountValue(Number.NaN)).toBe('—');
     expect(formatAssetAmountValue(Number.POSITIVE_INFINITY)).toBe('—');

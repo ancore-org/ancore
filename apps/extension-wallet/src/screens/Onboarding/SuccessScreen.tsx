@@ -2,6 +2,11 @@ import * as React from 'react';
 import { Copy, Check, ExternalLink, Wallet, Shield, Zap } from 'lucide-react';
 import { useCopyWithFeedback } from '@/hooks/useCopyWithFeedback';
 import { truncateAddress } from '@/utils/address';
+import {
+  getAccountExplorerLink,
+  getStellarNetworkLabel,
+  type StellarNetwork,
+} from '@/utils/explorer-links';
 
 /**
  * SuccessScreen props
@@ -10,6 +15,7 @@ export interface SuccessScreenProps {
   publicKey: string;
   contractId?: string;
   onComplete: () => void;
+  network?: StellarNetwork;
 }
 
 /**
@@ -18,7 +24,13 @@ export interface SuccessScreenProps {
  * Displays the newly created account details and provides
  * options to copy addresses and access the wallet.
  */
-export function SuccessScreen({ publicKey, contractId, onComplete }: SuccessScreenProps) {
+export function SuccessScreen({
+  publicKey,
+  contractId,
+  onComplete,
+  network = 'testnet',
+}: SuccessScreenProps) {
+  const networkLabel = getStellarNetworkLabel(network);
   const { copy, copied: copiedPublicKey } = useCopyWithFeedback();
   const { copy: copyContract, copied: copiedContractId } = useCopyWithFeedback();
 
@@ -32,9 +44,9 @@ export function SuccessScreen({ publicKey, contractId, onComplete }: SuccessScre
   }, [contractId, copyContract]);
 
   const openExplorer = React.useCallback(() => {
-    const url = `https://stellar.expert/explorer/testnet/account/${publicKey}`;
+    const url = getAccountExplorerLink(publicKey, network);
     window.open(url, '_blank', 'noopener,noreferrer');
-  }, [publicKey]);
+  }, [publicKey, network]);
 
   return (
     <div className="wallet-sheet">
@@ -70,7 +82,7 @@ export function SuccessScreen({ publicKey, contractId, onComplete }: SuccessScre
             </div>
             <div>
               <p className="text-sm font-medium text-foreground">Your Wallet</p>
-              <p className="text-xs text-muted-foreground">Stellar Testnet</p>
+              <p className="text-xs text-muted-foreground">Stellar {networkLabel}</p>
             </div>
           </div>
 
@@ -123,7 +135,7 @@ export function SuccessScreen({ publicKey, contractId, onComplete }: SuccessScre
           <div className="bg-card rounded-xl border border-border/50 p-4">
             <Zap className="w-5 h-5 text-primary mb-2" />
             <p className="text-sm font-medium text-foreground">Ready</p>
-            <p className="text-xs text-muted-foreground">Testnet activated</p>
+            <p className="text-xs text-muted-foreground">{networkLabel} activated</p>
           </div>
         </div>
 

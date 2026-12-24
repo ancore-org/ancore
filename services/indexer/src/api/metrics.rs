@@ -25,15 +25,18 @@ pub struct MetricsResponse {
 /// Note: This endpoint returns JSON. For Prometheus scraping, use the
 /// Prometheus exporter's built-in `/metrics` endpoint which returns
 /// Prometheus text format.
-pub async fn metrics_handler(State(db): State<PgPool>) -> Result<Json<MetricsResponse>> {
-    let cursors = get_cursor_metrics(&db).await?;
-
-    // Determine overall status based on whether any cursor is stale
-    let status = if cursors.iter().any(|c| c.is_stale) {
+/// Determine overall health status (`"ok"` or `"degraded"`) from cursor metrics.
+pub fn health_status(cursors: &[CursorMetrics]) -> String {
+    if cursors.iter().any(|c| c.is_stale) {
         "degraded".to_string()
     } else {
         "ok".to_string()
-    };
+    }
+}
+
+pub async fn metrics_handler(State(db): State<PgPool>) -> Result<Json<MetricsResponse>> {
+    let cursors = get_cursor_metrics(&db).await?;
+    let status = health_status(&cursors);
 
     Ok(Json(MetricsResponse { cursors, status }))
 }

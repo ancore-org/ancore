@@ -34,6 +34,7 @@ export interface ImportContactsResult {
   imported: number;
   updated: number;
   skipped: number;
+  conflicts: number;
   total: number;
 }
 
@@ -159,6 +160,7 @@ export function importContacts(
   let imported = 0;
   let updated = 0;
   let skipped = 0;
+  let conflicts = 0;
 
   if (mode === 'replace') {
     store.clear();
@@ -178,11 +180,11 @@ export function importContacts(
       );
 
       if (existing) {
-        if (existing.address !== item.address || existing.isFavorite !== item.isFavorite) {
-          store.updateContact(existing.id, {
-            address: item.address,
-            isFavorite: item.isFavorite,
-          });
+        if (existing.address !== item.address) {
+          // Never repoint an existing alias to a different address in merge mode.
+          conflicts++;
+        } else if (existing.isFavorite !== item.isFavorite) {
+          store.updateContact(existing.id, { isFavorite: item.isFavorite });
           updated++;
         } else {
           skipped++;
@@ -202,6 +204,7 @@ export function importContacts(
     imported,
     updated,
     skipped,
+    conflicts,
     total: incoming.length,
   };
 }
