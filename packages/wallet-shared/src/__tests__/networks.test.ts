@@ -84,19 +84,19 @@ describe('wallet-shared / networks (#1450, #1452)', () => {
 
   it('rejects non-http(s) and malformed override URLs in resolveNetworkEndpoint (#1809)', () => {
     expect(() => resolveNetworkEndpoint('testnet', 'rpc', 'javascript:alert(1)')).toThrow(
-      'Unsupported override URL protocol: javascript:'
+      'Unsupported network endpoint override URL: javascript:alert(1)'
     );
     expect(() => resolveNetworkEndpoint('testnet', 'horizon', 'file:///etc/passwd')).toThrow(
-      'Unsupported override URL protocol: file:'
+      'Unsupported network endpoint override URL: file:///etc/passwd'
     );
     expect(() =>
       resolveNetworkEndpoint('testnet', 'rpc', 'data:text/plain;base64,SGVsbG8=')
-    ).toThrow('Unsupported override URL protocol: data:');
+    ).toThrow('Unsupported network endpoint override URL: data:text/plain;base64,SGVsbG8=');
     expect(() => resolveNetworkEndpoint('testnet', 'rpc', 'ftp://example.com/rpc')).toThrow(
-      'Unsupported override URL protocol: ftp:'
+      'Unsupported network endpoint override URL: ftp://example.com/rpc'
     );
     expect(() => resolveNetworkEndpoint('testnet', 'rpc', 'not a valid url')).toThrow(
-      'Invalid override URL'
+      'Invalid network endpoint override URL'
     );
   });
 

@@ -12,6 +12,7 @@ if (!globalThis.atob) {
 }
 
 import { InvalidPasswordError, SecureStorageManager } from '../secure-storage-manager';
+import { PBKDF2_ITERATIONS_V1, PBKDF2_ITERATIONS_V2 } from '../encryption-primitives';
 import { StorageAdapter } from '../types';
 
 class MockStorageAdapter implements StorageAdapter {
