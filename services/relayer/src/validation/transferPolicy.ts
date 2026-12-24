@@ -35,10 +35,11 @@ export interface TransferValidationContext {
   /** Asset code shown in policy denial messages. Defaults to XLM. */
   assetCode?: string;
   /**
-   * True only after the caller has completed the extra confirmation the
-   * step-up tier requires. Absent or false leaves the transfer blocked.
+   * Server-verified step-up confirmation. Must be derived from a
+   * server-issued token (never a client-supplied boolean). Absent or false
+   * leaves the transfer blocked with `requiresStepUp`.
    */
-  stepUpConfirmed?: boolean;
+  stepUpVerified?: boolean;
 }
 
 export interface TransferValidationResult {
@@ -72,7 +73,7 @@ export function validateTransferPolicyConstraints(
   }
 
   if (result.action === 'step_up') {
-    if (context.stepUpConfirmed === true) {
+    if (context.stepUpVerified === true) {
       return { valid: true };
     }
     return {

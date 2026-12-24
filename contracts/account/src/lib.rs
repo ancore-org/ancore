@@ -80,9 +80,15 @@ pub enum ContractError {
     InvalidThreshold = 19,
     /// Owner being added is already registered
     OwnerAlreadyExists = 20,
+<<<<<<< HEAD
+    /// Owner being removed is not registered
+    OwnerNotFound = 21,
+    /// Cannot remove the last remaining owner
+=======
     /// Owner being removed or updated is not registered
     OwnerNotFound = 21,
     /// Removing this owner would leave the account without any owners
+>>>>>>> origin/main
     LastOwner = 22,
 }
 
@@ -3494,6 +3500,74 @@ mod test {
 
         let result = client.try_set_threshold(&signers, &1);
         assert!(matches!(result, Err(Ok(ContractError::NotInitialized))));
+    }
+
+    #[test]
+    fn test_add_owner_rejects_existing_owner() {
+        let env = Env::default();
+        let contract_id = env.register_contract(None, AncoreAccount);
+        let client = AncoreAccountClient::new(&env, &contract_id);
+
+        let owner = Address::generate(&env);
+        init(&env, &client, &owner);
+        env.mock_all_auths();
+
+        let owner2 = Address::generate(&env);
+        let mut owners = Vec::new(&env);
+        owners.push_back(owner.clone());
+        owners.push_back(owner2.clone());
+        client.initialize_multi_owner(&owners, &1);
+
+        let mut signers = Vec::new(&env);
+        signers.push_back(owner.clone());
+
+        let result = client.try_add_owner(&signers, &owner2);
+        assert_eq!(result, Err(Ok(ContractError::OwnerAlreadyExists)));
+    }
+
+    #[test]
+    fn test_remove_owner_rejects_unknown_owner() {
+        let env = Env::default();
+        let contract_id = env.register_contract(None, AncoreAccount);
+        let client = AncoreAccountClient::new(&env, &contract_id);
+
+        let owner = Address::generate(&env);
+        init(&env, &client, &owner);
+        env.mock_all_auths();
+
+        let owner2 = Address::generate(&env);
+        let mut owners = Vec::new(&env);
+        owners.push_back(owner.clone());
+        owners.push_back(owner2.clone());
+        client.initialize_multi_owner(&owners, &1);
+
+        let mut signers = Vec::new(&env);
+        signers.push_back(owner.clone());
+
+        let unknown = Address::generate(&env);
+        let result = client.try_remove_owner(&signers, &unknown);
+        assert_eq!(result, Err(Ok(ContractError::OwnerNotFound)));
+    }
+
+    #[test]
+    fn test_remove_owner_rejects_last_owner() {
+        let env = Env::default();
+        let contract_id = env.register_contract(None, AncoreAccount);
+        let client = AncoreAccountClient::new(&env, &contract_id);
+
+        let owner = Address::generate(&env);
+        init(&env, &client, &owner);
+        env.mock_all_auths();
+
+        let mut owners = Vec::new(&env);
+        owners.push_back(owner.clone());
+        client.initialize_multi_owner(&owners, &1);
+
+        let mut signers = Vec::new(&env);
+        signers.push_back(owner.clone());
+
+        let result = client.try_remove_owner(&signers, &owner);
+        assert_eq!(result, Err(Ok(ContractError::LastOwner)));
     }
 
     #[test]
