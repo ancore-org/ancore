@@ -14,6 +14,11 @@ import {
 } from 'lucide-react';
 import type { ScheduleConfig, TransferTiming } from '@/screens/Send/ScheduleControls';
 import { SimulationPreview, type SimulationState } from './SimulationPreview';
+import {
+  TransactionRiskBanner,
+  type TransactionScanState,
+} from '@/components/TransactionRiskBanner';
+import { sendMessage } from '@/messaging';
 import { formatFeeWithStroops } from '@/utils/formatters';
 
 interface ReviewScreenProps {
@@ -22,6 +27,9 @@ interface ReviewScreenProps {
   schedule?: ScheduleConfig;
   /** Simulation state — when provided, shows the preview panel above the fee summary. */
   simulation?: SimulationState;
+  /** Optional security scan state or XDR to scan before confirming. */
+  scanState?: TransactionScanState;
+  xdr?: string;
   onBack: () => void;
   onConfirm: () => void;
 }
@@ -38,25 +46,43 @@ export function ReviewScreen({
   timing,
   schedule,
   simulation,
+  scanState: scanStateProp,
+  xdr,
   onBack,
   onConfirm,
 }: ReviewScreenProps) {
   const [isConfirmed, setIsConfirmed] = useState(false);
   const [simulationSkipped, setSimulationSkipped] = useState(false);
+  const [scanState, setScanState] = useState<TransactionScanState>(
+    scanStateProp ?? { status: 'idle' }
+  );
+  const [riskAcknowledged, setRiskAcknowledged] = useState(false);
   const [memoRequired, setMemoRequired] = useState(false);
+  const [memoCheckFailed, setMemoCheckFailed] = useState(false);
+  const [memoCheckAcknowledged, setMemoCheckAcknowledged] = useState(false);
+  const [memoCheckAttempt, setMemoCheckAttempt] = useState(0);
   const [checkingMemo, setCheckingMemo] = useState(false);
   const isDev = import.meta.env.DEV;
 
   useEffect(() => {
     let active = true;
+    setMemoCheckFailed(false);
+    setMemoCheckAcknowledged(false);
     if (transaction.fee.network === 'mainnet' && transaction.to) {
       setCheckingMemo(true);
       checkMemoRequired(transaction.to)
         .then((required) => {
-          if (active) setMemoRequired(required);
+          if (active) {
+            setMemoRequired(required);
+            setMemoCheckFailed(false);
+          }
         })
         .catch(() => {
-          if (active) setMemoRequired(false);
+          if (active) {
+            setMemoRequired(false);
+            setMemoCheckFailed(true);
+            setMemoCheckAcknowledged(false);
+          }
         })
         .finally(() => {
           if (active) setCheckingMemo(false);
@@ -67,10 +93,12 @@ export function ReviewScreen({
     return () => {
       active = false;
     };
-  }, [transaction.to, transaction.fee.network]);
+  }, [transaction.to, transaction.fee.network, memoCheckAttempt]);
 
   const memoMissing =
     transaction.fee.network === 'mainnet' && memoRequired && !transaction.note?.trim();
+  const memoCheckFailedOnMainnet = transaction.fee.network === 'mainnet' && memoCheckFailed;
+  const memoCheckAckMissing = memoCheckFailedOnMainnet && !memoCheckAcknowledged;
 
   const simulatedFee =
     simulation?.status === 'success' ? simulation.simulatedFee : transaction.fee.totalFee;
@@ -82,6 +110,39 @@ export function ReviewScreen({
   const simulationBlocksApprove =
     simulation?.status === 'loading' ||
     (simulation?.status === 'error' && !(isDev && simulationSkipped));
+
+  useEffect(() => {
+    if (scanStateProp) {
+      setScanState(scanStateProp);
+      return;
+    }
+    if (!xdr) {
+      return;
+    }
+    let active = true;
+    setScanState({ status: 'loading' });
+    setRiskAcknowledged(false);
+    sendMessage('SCAN_TRANSACTION', { xdr, network: transaction.fee.network })
+      .then((result) => {
+        if (active) {
+          setScanState({ status: 'done', result });
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setScanState({ status: 'idle' });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [scanStateProp, xdr, transaction.fee.network]);
+
+  const scanBlocksApprove =
+    scanState.status === 'loading' ||
+    (scanState.status === 'done' &&
+      (scanState.result.verdict === 'warning' || scanState.result.verdict === 'malicious') &&
+      !riskAcknowledged);
 
   return (
     <Card className="w-full overflow-hidden border-0 bg-background shadow-none">
@@ -228,6 +289,44 @@ export function ReviewScreen({
           </button>
         )}
 
+        {/* Memo Check Failed Warning Banner */}
+        {memoCheckFailedOnMainnet && (
+          <div
+            role="alert"
+            data-testid="memo-check-failed-warning"
+            className="space-y-2 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200"
+          >
+            <div className="flex items-center gap-2 font-bold text-amber-300">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>Memo check unavailable</span>
+            </div>
+            <p className="text-[11px] leading-relaxed font-medium text-amber-200/90">
+              We could not verify whether this address requires a memo on mainnet. Make sure the
+              recipient does not require one before continuing.
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                className="rounded-full border border-amber-400/40 px-3 py-1 text-[10px] font-semibold uppercase tracking-widest text-amber-200 hover:bg-amber-400/10 disabled:opacity-50"
+                data-testid="memo-check-retry"
+                disabled={checkingMemo}
+                onClick={() => setMemoCheckAttempt((attempt) => attempt + 1)}
+              >
+                {checkingMemo ? 'Checking...' : 'Retry check'}
+              </button>
+              <label className="flex cursor-pointer items-center gap-2 text-[11px] text-amber-100">
+                <input
+                  type="checkbox"
+                  data-testid="memo-check-ack"
+                  checked={memoCheckAcknowledged}
+                  onChange={(event) => setMemoCheckAcknowledged(event.target.checked)}
+                />
+                I understand and want to continue
+              </label>
+            </div>
+          </div>
+        )}
+
         {/* Memo Required Warning Banner */}
         {memoMissing && (
           <div
@@ -245,6 +344,12 @@ export function ReviewScreen({
             </p>
           </div>
         )}
+
+        <TransactionRiskBanner
+          scanState={scanState}
+          riskAcknowledged={riskAcknowledged}
+          onAcknowledgeChange={setRiskAcknowledged}
+        />
 
         {/* Explicit Confirmation Step */}
         <div
@@ -298,7 +403,14 @@ export function ReviewScreen({
           </Button>
           <Button
             type="button"
-            disabled={!isConfirmed || simulationBlocksApprove || memoMissing || checkingMemo}
+            disabled={
+              !isConfirmed ||
+              simulationBlocksApprove ||
+              scanBlocksApprove ||
+              memoMissing ||
+              memoCheckAckMissing ||
+              checkingMemo
+            }
             className="flex h-12 flex-[2] items-center justify-center gap-2 rounded-full bg-white text-[11px] font-semibold text-black hover:bg-white/90 disabled:opacity-40"
             onClick={onConfirm}
           >

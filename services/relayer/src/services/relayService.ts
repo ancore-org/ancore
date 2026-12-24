@@ -77,12 +77,45 @@ export class RelayService implements RelayServiceContract {
 
   async validateRelay(
     request: RelayExecuteRequest,
-    options?: RelayExecutionOptions
+    options?: RelayExecutionOptions,
+    reserveNonce = false
   ): Promise<ValidationResult> {
     return tracer.startActiveSpan('relayer.validate', async (span): Promise<ValidationResult> => {
       span.setAttribute('session_key_id', request.sessionKey);
       span.setAttribute('nonce', request.nonce);
       span.setAttribute('operation', request.operation);
+
+      let nonceReserved = false;
+
+      const releaseReservedNonce = async (): Promise<void> => {
+        if (!nonceReserved || !this.nonceStore) return;
+        nonceReserved = false;
+        try {
+          await this.nonceStore.release(request.sessionKey, request.nonce);
+        } catch (err: unknown) {
+          rootLogger.error(
+            {
+              event: 'NONCE_RELEASE_ERROR',
+              sessionKey: redactAuditSessionKey(request.sessionKey),
+              nonce: request.nonce,
+              error: err instanceof Error ? err.message : String(err),
+            },
+            'Failed to release reserved nonce'
+          );
+        }
+      };
+
+      const failValidation = async (
+        error: RelayError,
+        requiresStepUp?: boolean
+      ): Promise<ValidationResult> => {
+        await releaseReservedNonce();
+        span.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
+        span.setAttribute('error.code', error.code);
+        return requiresStepUp === undefined
+          ? { valid: false, error }
+          : { valid: false, requiresStepUp, error };
+      };
 
       try {
         const keyError = this.validateSessionKey(request.sessionKey);
@@ -109,6 +142,7 @@ export class RelayService implements RelayServiceContract {
 
         if (this.nonceStore) {
           try {
+<<<<<<< HEAD
             // Reserve the nonce atomically *before* any network await (e.g. the
             // on-chain session-key lookup below), so two concurrent requests with
             // the same nonce cannot both pass validation and execute.
@@ -128,15 +162,20 @@ export class RelayService implements RelayServiceContract {
               // Fallback for stores without atomic reserve: check then track.
               await this.nonceStore.assertFresh(request.sessionKey, request.nonce);
               await this.nonceStore.track(request.sessionKey, request.nonce);
+=======
+            if (reserveNonce) {
+              await this.nonceStore.reserve(request.sessionKey, request.nonce);
+              nonceReserved = true;
+            } else {
+              await this.nonceStore.assertFresh(request.sessionKey, request.nonce);
+>>>>>>> origin/main
             }
           } catch (err) {
             const rawMessage = err instanceof Error ? err.message : String(err);
             if (rawMessage === 'Nonce already used') {
               const error: RelayError = { code: RelayErrorCodes.NONCE_REPLAY, message: rawMessage };
               logNonceReplay(request, options?.clientIp);
-              span.setStatus({ code: SpanStatusCode.ERROR, message: rawMessage });
-              span.setAttribute('error.code', error.code);
-              return { valid: false, error };
+              return failValidation(error);
             }
             rootLogger.error(
               {
@@ -153,9 +192,7 @@ export class RelayService implements RelayServiceContract {
               message: INTERNAL_STORAGE_ERROR,
             };
             span.recordException(err instanceof Error ? err : new Error(rawMessage));
-            span.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
-            span.setAttribute('error.code', error.code);
-            return { valid: false, error };
+            return failValidation(error);
           }
         }
 
@@ -177,9 +214,7 @@ export class RelayService implements RelayServiceContract {
               code: RelayErrorCodes.INVALID_SIGNATURE,
               message: 'Session key not found on chain',
             };
-            span.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
-            span.setAttribute('error.code', error.code);
-            return { valid: false, error };
+            return failValidation(error);
           }
         } catch (e: unknown) {
           const message = e instanceof Error ? e.message : 'Unable to verify session key on chain';
@@ -188,9 +223,7 @@ export class RelayService implements RelayServiceContract {
             message: `Session key verification unavailable: ${message}`,
           };
           span.recordException(e instanceof Error ? e : new Error(String(e)));
-          span.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
-          span.setAttribute('error.code', error.code);
-          return { valid: false, error };
+          return failValidation(error);
         }
 
         const ok = this.signatureService.verify(request.sessionKey, payload, request.signature);
@@ -199,9 +232,7 @@ export class RelayService implements RelayServiceContract {
             code: RelayErrorCodes.INVALID_SIGNATURE,
             message: 'Signature verification failed',
           };
-          span.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
-          span.setAttribute('error.code', error.code);
-          return { valid: false, error };
+          return failValidation(error);
         }
 
         if (request.transferPolicy) {
@@ -218,18 +249,15 @@ export class RelayService implements RelayServiceContract {
               code: RelayErrorCodes.POLICY_DENIED,
               message: 'This transfer requires additional confirmation.',
             };
-            span.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
-            span.setAttribute('error.code', error.code);
-            return {
-              valid: false,
-              requiresStepUp: policyCheck.requiresStepUp,
-              error,
-            };
+            return failValidation(error, policyCheck.requiresStepUp);
           }
         }
 
         span.setStatus({ code: SpanStatusCode.OK });
         return { valid: true };
+      } catch (err) {
+        await releaseReservedNonce();
+        throw err;
       } finally {
         span.end();
       }
@@ -241,7 +269,7 @@ export class RelayService implements RelayServiceContract {
     options?: RelayExecutionOptions
   ): Promise<RelayExecuteResponse> {
     const validateStart = Date.now();
-    const validation = await this.validateRelay(request, options);
+    const validation = await this.validateRelay(request, options, true);
     relaySubmissionDuration.observe('validate', (Date.now() - validateStart) / 1000);
     if (!validation.valid || validation.requiresStepUp) {
       return {
@@ -254,9 +282,12 @@ export class RelayService implements RelayServiceContract {
       };
     }
 
+<<<<<<< HEAD
     // The nonce was already reserved atomically inside validateRelay, before any
     // network call. Downstream failures below release the reservation when the
     // store supports it; otherwise a failed attempt consumes the nonce.
+=======
+>>>>>>> origin/main
     if (this.useMockSubmission) {
       return { success: true, transactionId: mockTxId(), gasUsed: 0 };
     }

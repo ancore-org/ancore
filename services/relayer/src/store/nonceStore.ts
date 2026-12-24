@@ -3,6 +3,8 @@ import { nonceOperations } from '../metrics';
 
 export interface NonceStore {
   assertFresh(key: string, nonce: number): void | Promise<void>;
+  reserve(key: string, nonce: number): void | Promise<void>;
+  release(key: string, nonce: number): void | Promise<void>;
   track(key: string, nonce: number): void | Promise<void>;
   /**
    * Atomically records the nonce and signals replay when it already exists.
@@ -50,12 +52,57 @@ export class MemoryNonceStore implements NonceStore {
   }
 
   /**
+   * Atomically reserves a nonce for the given session key.
+   * Throws an error if the nonce is already reserved.
+   */
+  reserve(key: string, nonce: number): void {
+    this.evictExpired(key);
+
+    let keyStore = this.seen.get(key);
+    if (keyStore && keyStore.has(nonce)) {
+      nonceOperations.increment('replay');
+      rootLogger.warn(
+        { key: redactSessionKey(key), nonce, status: 'replay', outcome: 'validation_failed' },
+        'Nonce replay detected'
+      );
+      throw new Error('Nonce already used');
+    }
+
+    if (!keyStore) {
+      keyStore = new Map<number, number>();
+      this.seen.set(key, keyStore);
+    }
+    keyStore.set(nonce, Date.now() + this.ttlMs);
+
+    nonceOperations.increment('valid');
+    rootLogger.debug(
+      { key: redactSessionKey(key), nonce, status: 'valid', outcome: 'success' },
+      'Nonce reserved'
+    );
+  }
+
+  /**
+   * Releases a previously reserved nonce when validation fails.
+   */
+  release(key: string, nonce: number): void {
+    const keyStore = this.seen.get(key);
+    if (!keyStore) return;
+    keyStore.delete(nonce);
+    if (keyStore.size === 0) {
+      this.seen.delete(key);
+    }
+  }
+
+  /**
    * Records the nonce as seen for the given session key.
    */
   track(key: string, nonce: number): void {
     this.evictExpired(key);
 
     let keyStore = this.seen.get(key);
+    if (keyStore && keyStore.has(nonce)) {
+      throw new Error('Nonce already used');
+    }
     if (!keyStore) {
       keyStore = new Map<number, number>();
       this.seen.set(key, keyStore);

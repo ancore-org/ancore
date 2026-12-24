@@ -4,6 +4,14 @@ import { BrowserRouter } from 'react-router-dom';
 import { Layout } from '../Layout';
 import { TableDensityProvider } from '../../contexts/TableDensityContext';
 
+vi.mock('../../lib/env', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/env')>();
+  return {
+    ...actual,
+    env: { ...actual.env, VITE_STELLAR_NETWORK: 'mainnet' as const },
+  };
+});
+
 const renderWithProviders = (component: React.ReactNode) => {
   return render(
     <BrowserRouter>
@@ -28,6 +36,13 @@ describe('Layout', () => {
     renderWithProviders(<Layout />);
 
     expect(screen.getByText('Ancore')).toBeInTheDocument();
+  });
+
+  it('should render the Stellar network badge from the configured network', () => {
+    renderWithProviders(<Layout />);
+
+    expect(screen.getByText('Mainnet')).toBeInTheDocument();
+    expect(screen.queryByText('Testnet')).not.toBeInTheDocument();
   });
 
   it('should render the quick action bar', () => {

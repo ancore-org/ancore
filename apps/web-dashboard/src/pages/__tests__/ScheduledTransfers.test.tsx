@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -120,5 +120,60 @@ describe('ScheduledTransfersPage', () => {
 
     await user.click(screen.getByRole('checkbox'));
     expect(submit).toBeEnabled();
+  });
+
+  it('builds the default start time from local wall-clock time', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-06-15T20:30:45Z'));
+      render(<ScheduledTransfersPage />);
+
+      const expected = new Date(Date.now() + 60 * 60 * 1000);
+      expected.setSeconds(0, 0);
+      const pad = (value: number) => String(value).padStart(2, '0');
+      const local = [
+        `${expected.getFullYear()}-${pad(expected.getMonth() + 1)}-${pad(expected.getDate())}`,
+        `${pad(expected.getHours())}:${pad(expected.getMinutes())}`,
+      ].join('T');
+
+      const startInput = screen.getByLabelText(/Start date & time/);
+      expect(startInput).toHaveValue(local);
+      if (new Date().getTimezoneOffset() !== 0) {
+        expect(startInput).not.toHaveValue('2026-06-15T21:30');
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('rejects a start time in the past on submit', async () => {
+    const user = userEvent.setup();
+    const createTransfer = vi.fn().mockResolvedValue(undefined);
+    mockHook.mockReturnValue({
+      transfers: [],
+      executions: {},
+      loading: false,
+      error: null,
+      submitting: false,
+      refresh: vi.fn(),
+      createTransfer,
+      pauseTransfer: vi.fn(),
+      cancelTransfer: vi.fn(),
+    });
+
+    render(<ScheduledTransfersPage />);
+
+    await user.type(screen.getByPlaceholderText('G...'), 'GRECIPIENT123');
+    await user.type(screen.getByLabelText(/Amount \(XLM\)/), '5');
+    fireEvent.change(screen.getByLabelText(/Start date & time/), {
+      target: { value: '2000-01-01T00:00' },
+    });
+    await user.click(screen.getByRole('checkbox'));
+    await user.click(screen.getByRole('button', { name: 'Create scheduled transfer' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Start time must be in the future.'
+    );
+    expect(createTransfer).not.toHaveBeenCalled();
   });
 });

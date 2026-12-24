@@ -218,4 +218,74 @@ describe('createRequestLogger', () => {
 
     expect(entry['accountId']).toBeUndefined();
   });
+
+  it('redacts camelCase and snake_case sensitive keys', () => {
+    const entry = captureLog('info', () => {
+      rootLogger.info(
+        {
+          privateKey: 'secret-private-key',
+          private_key: 'secret-private-key',
+          signedXdr: 'signed-xdr',
+          signed_xdr: 'signed-xdr',
+        },
+        'test',
+      );
+    }) as Record<string, unknown>;
+
+    expect(entry['privateKey']).toBe('[REDACTED]');
+    expect(entry['private_key']).toBe('[REDACTED]');
+    expect(entry['signedXdr']).toBe('[REDACTED]');
+    expect(entry['signed_xdr']).toBe('[REDACTED]');
+  });
+
+  it('redacts signature, sessionKey, publicKey and xdr fields', () => {
+    const entry = captureLog('info', () => {
+      rootLogger.info(
+        {
+          signature: 'deadbeef',
+          sessionKey:
+            'abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890',
+          publicKey: 'GABC1234567890',
+          xdr: 'AAAA',
+        },
+        'test',
+      );
+    }) as Record<string, unknown>;
+
+    expect(entry['signature']).toBe('[REDACTED]');
+    expect(entry['sessionKey']).toBe('[REDACTED]');
+    expect(entry['publicKey']).toBe('[REDACTED]');
+    expect(entry['xdr']).toBe('[REDACTED]');
+  });
+
+  it('redacts sensitive fields inside nested objects and arrays without mutating input', () => {
+    const nested = {
+      privateKey: 'secret',
+      inner: {
+        signedXdr: 'signed',
+        signature: 'sig',
+        safe: 'ok',
+      },
+      entries: [{ sessionKey: 'raw-session-key' }, 'plain'],
+    };
+
+    const entry = captureLog('info', () => {
+      rootLogger.info({ nested }, 'test');
+    }) as Record<string, unknown>;
+
+    const redacted = entry['nested'] as {
+      privateKey: string;
+      inner: { signedXdr: string; signature: string; safe: string };
+      entries: unknown[];
+    };
+
+    expect(redacted.privateKey).toBe('[REDACTED]');
+    expect(redacted.inner.signedXdr).toBe('[REDACTED]');
+    expect(redacted.inner.signature).toBe('[REDACTED]');
+    expect(redacted.inner.safe).toBe('ok');
+    expect((redacted.entries[0] as Record<string, unknown>)['sessionKey']).toBe(
+      '[REDACTED]',
+    );
+    expect(nested.privateKey).toBe('secret');
+  });
 });

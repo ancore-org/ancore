@@ -28,6 +28,10 @@ pub trait CheckpointStore: Send + Sync {
 
     /// Persist (upsert) a checkpoint.
     async fn save(&self, checkpoint: &Checkpoint) -> anyhow::Result<()>;
+
+    /// Refresh the checkpoint's `updated_at` timestamp on a successful poll
+    /// without advancing `last_ledger_seq`.
+    async fn touch(&self, stream: &str) -> anyhow::Result<()>;
 }
 
 // ── Postgres implementation ───────────────────────────────────────────────────
@@ -52,6 +56,10 @@ impl CheckpointStore for PostgresCheckpointStore {
 
     async fn save(&self, checkpoint: &Checkpoint) -> anyhow::Result<()> {
         save(&self.pool, checkpoint).await
+    }
+
+    async fn touch(&self, stream: &str) -> anyhow::Result<()> {
+        touch(&self.pool, stream).await
     }
 }
 
@@ -106,12 +114,24 @@ pub async fn save(db: &PgPool, checkpoint: &Checkpoint) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Refresh `updated_at` for an existing checkpoint without changing `last_ledger_seq`.
+pub async fn touch(db: &PgPool, stream: &str) -> anyhow::Result<()> {
+    sqlx::query("UPDATE ingest_checkpoints SET updated_at = NOW() WHERE stream = $1")
+        .bind(stream)
+        .execute(db)
+        .await
+        .context("touch checkpoint")?;
+
+    Ok(())
+}
+
 // ── In-memory stub (used in unit tests) ──────────────────────────────────────
 
 /// A simple in-memory checkpoint store for unit testing without a real DB.
 #[derive(Debug, Default)]
 pub struct MemoryCheckpointStore {
-    inner: std::sync::Mutex<std::collections::HashMap<String, u32>>,
+    inner:
+        std::sync::Mutex<std::collections::HashMap<String, (u32, chrono::DateTime<chrono::Utc>)>>,
 }
 
 impl MemoryCheckpointStore {
@@ -120,7 +140,7 @@ impl MemoryCheckpointStore {
             .lock()
             .expect("memory checkpoint store lock poisoned")
             .get(stream)
-            .map(|&seq| Checkpoint {
+            .map(|&(seq, _)| Checkpoint {
                 stream: stream.to_owned(),
                 last_ledger_seq: seq,
             })
@@ -130,7 +150,42 @@ impl MemoryCheckpointStore {
         self.inner
             .lock()
             .expect("memory checkpoint store lock poisoned")
-            .insert(checkpoint.stream.clone(), checkpoint.last_ledger_seq);
+            .insert(
+                checkpoint.stream.clone(),
+                (checkpoint.last_ledger_seq, chrono::Utc::now()),
+            );
+    }
+
+    /// Refresh `updated_at` for an existing stream without changing `last_ledger_seq`.
+    pub fn touch_sync(&self, stream: &str) {
+        let mut guard = self
+            .inner
+            .lock()
+            .expect("memory checkpoint store lock poisoned");
+        if let Some(entry) = guard.get_mut(stream) {
+            entry.1 = chrono::Utc::now();
+        }
+    }
+
+    /// Return the last `updated_at` timestamp recorded for `stream`.
+    pub fn last_updated_at(&self, stream: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+        self.inner
+            .lock()
+            .expect("memory checkpoint store lock poisoned")
+            .get(stream)
+            .map(|&(_, ts)| ts)
+    }
+
+    /// Override `updated_at` for `stream` (useful in tests simulating idle periods).
+    #[cfg(test)]
+    pub fn set_updated_at(&self, stream: &str, ts: chrono::DateTime<chrono::Utc>) {
+        let mut guard = self
+            .inner
+            .lock()
+            .expect("memory checkpoint store lock poisoned");
+        if let Some(entry) = guard.get_mut(stream) {
+            entry.1 = ts;
+        }
     }
 }
 
@@ -142,6 +197,11 @@ impl CheckpointStore for MemoryCheckpointStore {
 
     async fn save(&self, checkpoint: &Checkpoint) -> anyhow::Result<()> {
         self.save_sync(checkpoint);
+        Ok(())
+    }
+
+    async fn touch(&self, stream: &str) -> anyhow::Result<()> {
+        self.touch_sync(stream);
         Ok(())
     }
 }
