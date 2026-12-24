@@ -593,81 +593,6 @@ it('rejects an unknown external API method without queuing an approval', async (
   _resetHandlers();
 });
 
-<<<<<<< HEAD
-describe('EXTERNAL_API_REQUEST origin gate', () => {
-  it('rejects a request when sender.origin is missing', async () => {
-    const { _resetHandlers } = await loadServiceWorker(makeAuthState({ hasOnboarded: true }));
-    const { getApproval } = await import('../handlers/external/response-queue');
-    const sendResponse = vi.fn();
-    const requestId = 'req-missing-origin';
-    const origin = 'https://dapp.example';
-
-    chromeMock.runtime.onMessage._trigger(
-      { type: 'EXTERNAL_API_REQUEST', requestId, origin, method: 'unknownMethod', params: {} },
-      {},
-      sendResponse
-    );
-
-    await vi.waitFor(() =>
-      expect(sendResponse).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'EXTERNAL_API_RESPONSE',
-          requestId,
-          ok: false,
-        })
-      )
-    );
-    expect(getApproval(requestId)).toBeUndefined();
-    _resetHandlers();
-  });
-
-  it('rejects a request when sender.origin does not match the claimed origin', async () => {
-    const { _resetHandlers } = await loadServiceWorker(makeAuthState({ hasOnboarded: true }));
-    const { getApproval } = await import('../handlers/external/response-queue');
-    const sendResponse = vi.fn();
-    const requestId = 'req-mismatched-origin';
-    const origin = 'https://dapp.example';
-
-    chromeMock.runtime.onMessage._trigger(
-      { type: 'EXTERNAL_API_REQUEST', requestId, origin, method: 'unknownMethod', params: {} },
-      { origin: 'https://evil.example' },
-      sendResponse
-    );
-
-    await vi.waitFor(() =>
-      expect(sendResponse).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'EXTERNAL_API_RESPONSE',
-          requestId,
-          ok: false,
-        })
-      )
-    );
-    expect(getApproval(requestId)).toBeUndefined();
-    _resetHandlers();
-  });
-
-  it('proceeds when sender.origin matches the claimed origin', async () => {
-    const { _resetHandlers } = await loadServiceWorker(makeAuthState({ hasOnboarded: true }));
-    const sendResponse = vi.fn();
-    const requestId = 'req-matching-origin';
-    const origin = 'https://dapp.example';
-
-    chromeMock.runtime.onMessage._trigger(
-      { type: 'EXTERNAL_API_REQUEST', requestId, origin, method: 'unknownMethod', params: {} },
-      { origin },
-      sendResponse
-    );
-
-    await vi.waitFor(() =>
-      expect(sendResponse).toHaveBeenCalledWith({
-        type: 'EXTERNAL_API_RESPONSE',
-        requestId,
-        ok: false,
-        error: 'Unknown external API method: unknownMethod',
-      })
-    );
-=======
 describe('EXTERNAL_API_REQUEST sender-origin gate', () => {
   async function sendExternalRequest(sender: object, requestId: string) {
     const sendResponse = vi.fn();
@@ -728,7 +653,6 @@ describe('EXTERNAL_API_REQUEST sender-origin gate', () => {
       ok: false,
       error: 'Unknown external API method: unknownMethod',
     });
->>>>>>> origin/main
     _resetHandlers();
   });
 });

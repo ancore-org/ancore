@@ -30,13 +30,8 @@ export interface ToastProps extends VariantProps<typeof toastVariants> {
   id: string;
   message: string;
   onDismiss: (id: string) => void;
-<<<<<<< HEAD
-  onPause?: (id: string, reason: ToastPauseReason) => void;
-  onResume?: (id: string, reason: ToastPauseReason) => void;
-=======
   onPause: (id: string, reason: 'pointer' | 'focus') => void;
   onResume: (id: string, reason: 'pointer' | 'focus') => void;
->>>>>>> origin/main
 }
 
 export function Toast({ id, message, variant = 'info', onDismiss, onPause, onResume }: ToastProps) {
@@ -45,23 +40,12 @@ export function Toast({ id, message, variant = 'info', onDismiss, onPause, onRes
     <div
       role="alert"
       className={cn(toastVariants({ variant: safeVariant }))}
-<<<<<<< HEAD
-      onPointerEnter={() => onPause?.(id, 'pointer')}
-      onPointerLeave={() => onResume?.(id, 'pointer')}
-      onMouseEnter={() => onPause?.(id, 'pointer')}
-      onMouseLeave={() => onResume?.(id, 'pointer')}
-      onFocus={() => onPause?.(id, 'focus')}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-          onResume?.(id, 'focus');
-=======
       onPointerEnter={() => onPause(id, 'pointer')}
       onPointerLeave={() => onResume(id, 'pointer')}
       onFocusCapture={() => onPause(id, 'focus')}
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
           onResume(id, 'focus');
->>>>>>> origin/main
         }
       }}
     >

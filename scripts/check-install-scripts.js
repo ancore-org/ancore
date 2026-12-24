@@ -21,83 +21,18 @@ function checkInstallScripts(rootDir = path.join(__dirname, '..')) {
 
   let failed = false;
 
-<<<<<<< HEAD
-if (extraInConfig.length > 0) {
-  console.error('Packages in pnpm.onlyBuiltDependencies but missing from allowlist:');
-  for (const name of extraInConfig) {
-    console.error(`  - ${name}`);
-  }
-  process.exitCode = 1;
-}
-
-if (deniedButConfigured.length > 0) {
-  console.error(
-    'Packages listed as denied but present in pnpm.onlyBuiltDependencies (this grants them execution):'
-  );
-  for (const name of deniedButConfigured) {
-    console.error(`  - ${name}`);
-  }
-  process.exitCode = 1;
-}
-
-const pnpmDir = path.join(__dirname, '..', 'node_modules', '.pnpm');
-if (fs.existsSync(pnpmDir)) {
-  const foundScripts = [];
-  const parseErrors = [];
-  const entries = fs.readdirSync(pnpmDir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const nmDir = path.join(pnpmDir, entry.name, 'node_modules');
-    if (!fs.existsSync(nmDir)) continue;
-    const items = fs.readdirSync(nmDir);
-    for (const item of items) {
-      const pkgPath = path.join(nmDir, item, 'package.json');
-      if (!fs.existsSync(pkgPath)) continue;
-      try {
-        const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-        const scripts = [];
-        if (pkg.scripts) {
-          if (pkg.scripts.preinstall) scripts.push('preinstall');
-          if (pkg.scripts.install) scripts.push('install');
-          if (pkg.scripts.postinstall) scripts.push('postinstall');
-        }
-        if (scripts.length > 0 && !allowed.has(pkg.name) && !denied.has(pkg.name)) {
-          foundScripts.push({ name: pkg.name, scripts });
-        }
-      } catch (err) {
-        parseErrors.push({
-          path: pkgPath,
-          message: err instanceof Error ? err.message : String(err),
-        });
-      }
-=======
   if (missingFromConfig.length > 0) {
     console.error('Packages in allowlist but missing from pnpm.onlyBuiltDependencies:');
     for (const name of missingFromConfig) {
       console.error(`  - ${name}`);
->>>>>>> origin/main
     }
     failed = true;
   }
-<<<<<<< HEAD
-  if (parseErrors.length > 0) {
-    console.error('Packages with unreadable package.json:');
-    for (const { path: pkgPath, message } of parseErrors) {
-      console.error(`  - ${pkgPath}: ${message}`);
-    }
-    process.exitCode = 1;
-  }
-  if (foundScripts.length > 0) {
-    console.error('Unallowlisted packages with install scripts found:');
-    for (const pkg of foundScripts) {
-      console.error(`  - ${pkg.name}: ${pkg.scripts.join(', ')}`);
-=======
 
   if (extraInConfig.length > 0) {
     console.error('Packages in pnpm.onlyBuiltDependencies but missing from allowlist:');
     for (const name of extraInConfig) {
       console.error(`  - ${name}`);
->>>>>>> origin/main
     }
     failed = true;
   }
