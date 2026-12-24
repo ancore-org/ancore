@@ -315,6 +315,7 @@ mod tests {
             ledger_seq: 42,
             error: "Missing required field: tx_hash".into(),
             raw: RawEvent {
+                event_id: String::new(),
                 ledger_seq: 42,
                 ledger_close_time: Utc::now(),
                 tx_hash: String::new(),
@@ -355,6 +356,7 @@ mod tests {
             ledger_seq: 100,
             error: "some now-fixed bug".into(),
             raw: RawEvent {
+                event_id: String::new(),
                 ledger_seq: 100,
                 ledger_close_time: Utc::now(),
                 tx_hash: format!("{:0>64}", 100),
@@ -490,6 +492,7 @@ mod tests {
                 ledger_seq: 900_100,
                 error: "some now-fixed bug".into(),
                 raw: RawEvent {
+                    event_id: String::new(),
                     ledger_seq: 900_100,
                     ledger_close_time: Utc::now(),
                     tx_hash,

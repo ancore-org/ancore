@@ -75,6 +75,8 @@ pub struct InsertContractEvent {
     pub timestamp: DateTime<Utc>,
     pub tx_hash: String,
     pub data: serde_json::Value,
+    /// RPC event id; part of the idempotency key (#1955).
+    pub event_id: String,
 }
 
 /// Filters for querying contract events.

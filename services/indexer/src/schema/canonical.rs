@@ -68,6 +68,8 @@ pub struct RawEvent {
     pub topics: Vec<String>,
     /// Event data payload (XDR base64-encoded SCVal).
     pub data: String,
+    /// Unique RPC event id (#1955). Empty when the source has none.
+    pub event_id: String,
 }
 
 // ── Canonical event ───────────────────────────────────────────────────────────
@@ -206,6 +208,7 @@ mod tests {
 
     fn make_raw(topics: Vec<&str>) -> RawEvent {
         RawEvent {
+            event_id: String::new(),
             ledger_seq: 100,
             ledger_close_time: Utc.with_ymd_and_hms(2024, 6, 1, 12, 0, 0).unwrap(),
             tx_hash: "a".repeat(64),
@@ -218,6 +221,7 @@ mod tests {
     #[test]
     fn normalise_transfer_event() {
         let raw = RawEvent {
+            event_id: String::new(),
             topics: vec![
                 "transfer".into(),
                 "native".into(),
