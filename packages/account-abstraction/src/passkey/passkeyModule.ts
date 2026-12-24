@@ -273,6 +273,7 @@ function parseDerSignature(derSig: ArrayBuffer): { r: Uint8Array; s: Uint8Array 
     throw new PasskeySigningError('DER signature: s length exceeds signature length');
   }
   let s = b.slice(offset, offset + sLen);
+  offset += sLen;
 
   // Strip DER sign-padding zero.
   if (r.length === 33 && r[0] === 0x00) r = r.slice(1);
@@ -281,19 +282,16 @@ function parseDerSignature(derSig: ArrayBuffer): { r: Uint8Array; s: Uint8Array 
     throw new PasskeySigningError('DER signature: integer exceeds 32 bytes');
   }
 
-    const fixed = new Uint8Array(32);
-    fixed.set(value, 32 - value.length);
-    return fixed;
-  };
-
-  const r = readInteger('r');
-  const s = readInteger('s');
-
-  if (offset !== seqEnd) {
+  if (offset !== sequenceEnd) {
     throw new PasskeySigningError('DER signature: trailing bytes inside sequence');
   }
 
-  return { r, s };
+  const rFixed = new Uint8Array(32);
+  const sFixed = new Uint8Array(32);
+  rFixed.set(r, 32 - r.length);
+  sFixed.set(s, 32 - s.length);
+
+  return { r: rFixed, s: sFixed };
 }
 
 /**

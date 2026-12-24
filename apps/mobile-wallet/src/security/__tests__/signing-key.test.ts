@@ -7,13 +7,6 @@
  */
 
 import { webcrypto } from 'crypto';
-import { Keypair } from '@stellar/stellar-sdk';
-import { createAccountPersistence, importWallet } from '@ancore/core-sdk';
-
-import {
-  migrateOnboardedWalletKeyMaterial,
-  persistOnboardedWallet,
-} from '../../onboarding/persist-wallet';
 import { Keypair, TransactionBuilder, Account } from '@stellar/stellar-sdk';
 import { encryptSecretKey } from '@ancore/crypto';
 
@@ -160,26 +153,6 @@ describe('getSigningKeypair (#1841)', () => {
       expect(keypair.publicKey()).toBe(KNOWN_PUBLIC_KEY);
     });
 
-    it('migrates existing password-encrypted onboarding key material before signing', async () => {
-      const manager = await seedVault(adapter);
-      const wallet = await importWallet({ mnemonic: KNOWN_MNEMONIC, password: PASSWORD });
-      const accountPersistence = createAccountPersistence(manager);
-      await accountPersistence.persistAccount({
-        id: 'primary',
-        address: wallet.publicKey,
-        label: 'Ancore Wallet',
-        keyMaterial: JSON.stringify(wallet.encryptedMnemonic),
-        accountPayload: {
-          publicKey: wallet.publicKey,
-          contractId: wallet.contractId,
-          accountIndex: wallet.accountIndex,
-        },
-      });
-
-      await migrateOnboardedWalletKeyMaterial(PASSWORD);
-
-      const account = await accountPersistence.loadAccount('primary');
-      expect(account?.secret.keyMaterial).toBe(KNOWN_MNEMONIC);
     it('signs a test transaction after onboarding', async () => {
       resetSharedStorageManagerForTests(adapter);
       await persistOnboardedWallet({ mnemonic: KNOWN_MNEMONIC, password: PASSWORD });

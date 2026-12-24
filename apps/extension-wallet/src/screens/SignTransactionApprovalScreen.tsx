@@ -8,13 +8,9 @@ import {
   type TransactionScanState,
 } from '@/components/TransactionRiskBanner';
 import {
-<<<<<<< HEAD
-  sanitizeText,
-=======
   sanitizeString,
   sanitizeText,
   stripControlCharacters,
->>>>>>> origin/main
   sanitizeOrigin,
   sanitizeContractId,
   sanitizeMethodName,
@@ -66,19 +62,11 @@ export function SignTransactionApprovalScreen({
   requestType = 'sign-transaction',
 }: SignTransactionApprovalScreenProps) {
   const rawRequestId = useRequestId(propRequestId);
-<<<<<<< HEAD
-  const requestId = rawRequestId ? sanitizeText(rawRequestId, 64) : null;
-  const safeTitle = sanitizeText(title, 80);
-  const safeSubtitle = sanitizeText(subtitle, 120);
-  const safeDescription = sanitizeText(description, 300);
-  const safeDAppName = dAppName ? sanitizeText(dAppName, 80) : undefined;
-=======
   const requestId = rawRequestId ? sanitizeString(rawRequestId, 64) : null;
   const safeTitle = sanitizeDisplayText(title, 80);
   const safeSubtitle = sanitizeDisplayText(subtitle, 120);
   const safeDescription = sanitizeDisplayText(description, 300);
   const safeDAppName = dAppName ? sanitizeDisplayText(dAppName, 80) : undefined;
->>>>>>> origin/main
   const safeOrigin = origin ? sanitizeOrigin(origin) : undefined;
   const safeContractId = contractId ? sanitizeContractId(contractId) : undefined;
   const safeMethodName = methodName ? sanitizeMethodName(methodName) : undefined;

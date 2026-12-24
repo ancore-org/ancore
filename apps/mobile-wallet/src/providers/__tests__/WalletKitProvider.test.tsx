@@ -372,34 +372,6 @@ describe('WalletKitProvider', () => {
     expect(screen.queryByTestId('sign-xdr-sheet')).not.toBeInTheDocument();
   });
 
-<<<<<<< HEAD
-  it('waits for approval before signing a stellar_signMessage request', async () => {
-    const mockWalletKit = createMockWalletKit() as any;
-    const session = {
-      topic: 'topic-message',
-      peer: { metadata: { name: 'WC dApp', url: 'https://wc.example' } },
-      namespaces: {},
-    };
-    mockWalletKit.getActiveSessions.mockReturnValue({ 'topic-message': session });
-    const signMessage = jest.fn().mockResolvedValue({ signature: 'signed-message' });
-    const stellarHandlers = {
-      handleStellarSignXDR: jest.fn(),
-      handleStellarSignAndSubmitXDR: jest.fn(),
-      handleStellarSignMessage: signMessage,
-      handleStellarSignAuthEntry: jest.fn(),
-    };
-=======
-  it('queues signXDR approvals and responds to each request in order', async () => {
-    const mockWalletKit = createMockWalletKit() as any;
-    const session = {
-      topic: 'topic-queue',
-      peer: { metadata: { name: 'Queue dApp', url: 'https://queue.example' } },
-      namespaces: {},
-    };
-    mockWalletKit.getActiveSessions.mockReturnValue({ 'topic-queue': session });
-
-    render(
-      <WalletKitProvider projectId="test-project-id" walletKitInstance={mockWalletKit}>
   it('requires approval before signing a stellar_signMessage request', async () => {
     const mockWalletKit = createMockWalletKit() as any;
     const session = {
@@ -409,67 +381,17 @@ describe('WalletKitProvider', () => {
     };
     const signMessage = jest.fn().mockResolvedValue({ signature: 'signed-message' });
     mockWalletKit.getActiveSessions.mockReturnValue({ 'topic-message': session });
->>>>>>> origin/main
 
     render(
       <WalletKitProvider
         projectId="test-project-id"
         walletKitInstance={mockWalletKit}
-<<<<<<< HEAD
-        stellarHandlers={stellarHandlers}
-=======
         stellarHandlers={{ handleStellarSignMessage: signMessage } as any}
->>>>>>> origin/main
       >
         <div>child</div>
       </WalletKitProvider>
     );
 
-<<<<<<< HEAD
-=======
-    const sendSignRequest = (id: number, description: string) => {
-      mockWalletKit.triggerEvent('session_request', {
-        id,
-        topic: 'topic-queue',
-        session,
-        params: {
-          request: {
-            method: 'stellar_signXDR',
-            params: { xdr: 'AAAA', description },
-          },
-        },
-      });
-    };
-
-    sendSignRequest(51, 'First transaction');
-    sendSignRequest(52, 'Second transaction');
-
-    expect(await screen.findByText('First transaction')).toBeInTheDocument();
-    expect(screen.queryByText('Second transaction')).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
-
-    await waitFor(() => {
-      expect(mockWalletKit.respondSessionRequest).toHaveBeenCalledWith({
-        topic: 'topic-queue',
-        response: {
-          id: 51,
-          jsonrpc: '2.0',
-          error: { code: 4001, message: 'User rejected the request' },
-        },
-      });
-    });
-    expect(await screen.findByText('Second transaction')).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    await waitFor(() => {
-      expect(mockWalletKit.respondSessionRequest).toHaveBeenCalledWith({
-        topic: 'topic-queue',
-        response: {
-          id: 52,
-          jsonrpc: '2.0',
-          result: { signedXdr: 'mock-signed-xdr' },
->>>>>>> origin/main
     mockWalletKit.triggerEvent('session_request', {
       id: 44,
       topic: 'topic-message',
@@ -477,30 +399,11 @@ describe('WalletKitProvider', () => {
       params: {
         request: {
           method: 'stellar_signMessage',
-<<<<<<< HEAD
-          params: { message: 'Sign this message' },
-=======
           params: { message: 'Please sign this exact text.' },
->>>>>>> origin/main
         },
       },
     });
 
-<<<<<<< HEAD
-    await waitFor(() => {
-      expect(screen.getByTestId('sign-message-sheet')).toBeInTheDocument();
-    });
-    expect(screen.getByText('Sign this message')).toBeInTheDocument();
-    expect(signMessage).not.toHaveBeenCalled();
-    expect(mockWalletKit.respondSessionRequest).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByText('Approve'));
-
-    await waitFor(() => {
-      expect(signMessage).toHaveBeenCalledWith({ message: 'Sign this message' }, session);
-    });
-    await waitFor(() => {
-=======
     expect(await screen.findByText('Approve Message Signature')).toBeInTheDocument();
     expect(screen.getByText('Please sign this exact text.')).toBeInTheDocument();
     expect(signMessage).not.toHaveBeenCalled();
@@ -510,7 +413,6 @@ describe('WalletKitProvider', () => {
 
     await waitFor(() => {
       expect(signMessage).toHaveBeenCalledWith({ message: 'Please sign this exact text.' }, session);
->>>>>>> origin/main
       expect(mockWalletKit.respondSessionRequest).toHaveBeenCalledWith({
         topic: 'topic-message',
         response: {
@@ -520,35 +422,6 @@ describe('WalletKitProvider', () => {
         },
       });
     });
-<<<<<<< HEAD
-    await waitFor(() => {
-      expect(screen.queryByTestId('sign-message-sheet')).not.toBeInTheDocument();
-    });
-  });
-
-  it('rejects a declined stellar_signMessage request with error 4001 and no signature', async () => {
-    const mockWalletKit = createMockWalletKit() as any;
-    const session = {
-      topic: 'topic-message',
-      peer: { metadata: { name: 'WC dApp', url: 'https://wc.example' } },
-      namespaces: {},
-    };
-    mockWalletKit.getActiveSessions.mockReturnValue({ 'topic-message': session });
-    const signMessage = jest.fn();
-    const stellarHandlers = {
-      handleStellarSignXDR: jest.fn(),
-      handleStellarSignAndSubmitXDR: jest.fn(),
-      handleStellarSignMessage: signMessage,
-      handleStellarSignAuthEntry: jest.fn(),
-    };
-
-    render(
-      <WalletKitProvider
-        projectId="test-project-id"
-        walletKitInstance={mockWalletKit}
-        stellarHandlers={stellarHandlers}
-      >
-=======
   });
 
   it('returns error 4001 when a stellar_signMessage request is rejected', async () => {
@@ -562,7 +435,6 @@ describe('WalletKitProvider', () => {
 
     render(
       <WalletKitProvider projectId="test-project-id" walletKitInstance={mockWalletKit}>
->>>>>>> origin/main
         <div>child</div>
       </WalletKitProvider>
     );
@@ -574,24 +446,12 @@ describe('WalletKitProvider', () => {
       params: {
         request: {
           method: 'stellar_signMessage',
-<<<<<<< HEAD
-          params: { message: 'Sign this message' },
-=======
           params: { message: 'Do not sign without consent.' },
->>>>>>> origin/main
         },
       },
     });
 
-<<<<<<< HEAD
-    await waitFor(() => {
-      expect(screen.getByTestId('sign-message-sheet')).toBeInTheDocument();
-    });
-
-    fireEvent.click(screen.getByText('Reject'));
-=======
     fireEvent.click(await screen.findByRole('button', { name: 'Reject' }));
->>>>>>> origin/main
 
     await waitFor(() => {
       expect(mockWalletKit.respondSessionRequest).toHaveBeenCalledWith({
@@ -603,12 +463,5 @@ describe('WalletKitProvider', () => {
         },
       });
     });
-<<<<<<< HEAD
-    expect(signMessage).not.toHaveBeenCalled();
-    await waitFor(() => {
-      expect(screen.queryByTestId('sign-message-sheet')).not.toBeInTheDocument();
-    });
-=======
->>>>>>> origin/main
   });
 });

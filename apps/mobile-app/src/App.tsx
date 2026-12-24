@@ -14,10 +14,5 @@ const hostEnv: Record<string, string | undefined> = {
 };
 
 export default function App() {
-<<<<<<< HEAD
-  return <MobileAppRoot env={hostEnv} />;
-}
-=======
   return <MobileAppRoot env={getHostEnv()} />;
 }
->>>>>>> origin/main
