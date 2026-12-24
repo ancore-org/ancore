@@ -108,4 +108,22 @@ describe('PasswordInput (standalone)', () => {
     render(<PasswordInput label="Password" disabled />);
     expect(screen.getByLabelText('Password')).toBeDisabled();
   });
+
+  it('keeps the internal error reference when a consumer supplies aria-describedby', () => {
+    render(
+      <>
+        <p id="password-hint">Use at least 12 characters</p>
+        <PasswordInput
+          label="Password"
+          error="Password is required"
+          aria-describedby="password-hint"
+        />
+      </>
+    );
+    const input = screen.getByLabelText('Password');
+    const error = screen.getByRole('alert');
+    const describedBy = input.getAttribute('aria-describedby')?.split(' ') ?? [];
+    expect(describedBy).toEqual(expect.arrayContaining(['password-hint', error.id]));
+    expect(document.getElementById(error.id)).toBe(error);
+  });
 });

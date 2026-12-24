@@ -41,7 +41,7 @@ export const AccountMetadataSchema = z.object({
 });
 
 export const SmartAccountSchema = z.object({
-  publicKey: z.string().regex(/^G[A-Z0-9]{55}$/),
+  publicKey: z.string().regex(/^G[A-Z2-7]{55}$/),
   contractId: z.string(),
   nonce: z.number().int().nonnegative(),
   metadata: AccountMetadataSchema.optional(),

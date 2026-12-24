@@ -51,10 +51,13 @@ export function TransactionItem({
   const icon = TYPE_ICONS[transaction.type] ?? (
     <FiRefreshCw className="h-4 w-4" aria-hidden="true" />
   );
+  const formattedAmount = formatTransactionAmount(transaction.amount, transaction.assetCode);
+  const accessibleLabel = `${transaction.type} ${formattedAmount} from ${formatAddress(transaction.from)} to ${formatAddress(transaction.to)}, ${transaction.status}`;
 
   return (
     <button
       type="button"
+      aria-label={accessibleLabel}
       className={cn(
         'w-full rounded-lg border border-border px-3 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         className
@@ -62,29 +65,36 @@ export function TransactionItem({
       onClick={() => onClick?.(transaction)}
       {...props}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 items-start gap-3">
+      <span className="flex items-start justify-between gap-3">
+        <span className="flex min-w-0 items-start gap-3">
           <span className="mt-0.5 rounded-full bg-muted p-2 text-muted-foreground">{icon}</span>
-          <div className="min-w-0">
-            <p className="text-sm font-medium capitalize text-foreground">{transaction.type}</p>
-            <p className="text-xs text-muted-foreground">
+          <span className="block min-w-0">
+            <span className="block text-sm font-medium capitalize text-foreground">
+              {transaction.type}
+            </span>
+            <span className="block text-xs text-muted-foreground">
               {formatAddress(transaction.from)} &rarr; {formatAddress(transaction.to)}
-            </p>
-          </div>
-        </div>
+            </span>
+          </span>
+        </span>
 
-        <div className="text-right">
-          <p
-            className={cn('text-sm font-semibold', isOutgoing ? 'text-foreground' : 'text-success')}
+        <span className="block text-right">
+          <span
+            className={cn(
+              'block text-sm font-semibold',
+              isOutgoing ? 'text-foreground' : 'text-success'
+            )}
           >
             {isOutgoing ? '-' : '+'}
-            {formatTransactionAmount(transaction.amount, transaction.assetCode)}
-          </p>
-          <p className="text-xs text-muted-foreground">{formatTime(transaction.timestamp)}</p>
-        </div>
-      </div>
+            {formattedAmount}
+          </span>
+          <span className="block text-xs text-muted-foreground">
+            {formatTime(transaction.timestamp)}
+          </span>
+        </span>
+      </span>
 
-      <div className="mt-2 flex items-center justify-end">
+      <span className="mt-2 flex items-center justify-end">
         <span
           className={cn(
             'inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium capitalize',
@@ -93,7 +103,7 @@ export function TransactionItem({
         >
           {transaction.status}
         </span>
-      </div>
+      </span>
     </button>
   );
 }

@@ -9,26 +9,12 @@ import rateLimit from 'express-rate-limit';
 import type { Request, Response, RequestHandler } from 'express';
 
 /**
- * Extracts the client's IP address from request headers or socket.
- * Prioritizes `X-Forwarded-For` (first IP in multi-proxy chains), then `X-Real-IP`,
- * then Express `req.ip`, and falls back to socket remote address.
+ * Extracts the client's IP address from Express's trust-proxy-aware `req.ip`,
+ * falling back to the socket remote address. Forwarding headers are not read
+ * directly so untrusted sockets cannot spoof their rate-limit bucket.
  */
 export function extractClientIp(req: Request): string {
-  const xForwardedFor = req.headers['x-forwarded-for'];
-  if (xForwardedFor) {
-    const raw = Array.isArray(xForwardedFor) ? xForwardedFor[0] : xForwardedFor;
-    const firstIp = raw.split(',')[0].trim();
-    if (firstIp) return firstIp;
-  }
-
-  const xRealIp = req.headers['x-real-ip'];
-  if (xRealIp) {
-    const raw = Array.isArray(xRealIp) ? xRealIp[0] : xRealIp;
-    const ip = raw.trim();
-    if (ip) return ip;
-  }
-
-  return req.ip || req.socket.remoteAddress || '127.0.0.1';
+  return req.ip || req.socket?.remoteAddress || '127.0.0.1';
 }
 
 export interface IpRateLimiterOptions {

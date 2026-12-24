@@ -1,6 +1,6 @@
 # Ancore
 
-**Ancore** is an open-source account abstraction and financial UX layer for the Stellar network.
+**Ancore** is an open-source account abstraction and financial UX layer for the Stellar network. 
 
 ## Overview
 

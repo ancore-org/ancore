@@ -50,18 +50,24 @@ const AmountInputBase = React.forwardRef<HTMLInputElement, AmountInputBaseProps>
       className,
       id,
       onChange,
+      'aria-describedby': ariaDescribedBy,
+      'aria-invalid': ariaInvalid,
       ...props
     },
     ref
   ) => {
     const inputId = id ?? label.toLowerCase().replace(/\s+/g, '-');
+    const describedBy =
+      [ariaDescribedBy, error ? `${inputId}-error` : null].filter(Boolean).join(' ') || undefined;
 
     /** Strip characters that are not digits or a single decimal point. */
     const handleChange = React.useCallback(
       (e: React.ChangeEvent<HTMLInputElement>) => {
         const raw = e.target.value;
-        // Allow only digits and one decimal point
-        const sanitised = raw.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
+        const digitsAndDots = raw.replace(/[^0-9.]/g, '');
+        const firstDot = digitsAndDots.indexOf('.');
+        const secondDot = firstDot === -1 ? -1 : digitsAndDots.indexOf('.', firstDot + 1);
+        const sanitised = secondDot === -1 ? digitsAndDots : digitsAndDots.slice(0, secondDot);
         if (sanitised !== raw) {
           e.target.value = sanitised;
         }
@@ -93,8 +99,8 @@ const AmountInputBase = React.forwardRef<HTMLInputElement, AmountInputBaseProps>
             type="text"
             inputMode="decimal"
             placeholder="0.00"
-            aria-invalid={!!error}
-            aria-describedby={error ? `${inputId}-error` : undefined}
+            aria-invalid={ariaInvalid ?? !!error}
+            aria-describedby={describedBy}
             className={cn(
               onMax && 'pr-14',
               error && 'border-destructive focus-visible:ring-destructive'
@@ -181,7 +187,14 @@ const AmountInput = React.forwardRef<HTMLInputElement, AmountInputProps>(
             <AmountInputBase
               {...props}
               {...field}
-              ref={ref}
+              ref={(element) => {
+                field.ref(element);
+                if (typeof ref === 'function') {
+                  ref(element);
+                } else if (ref) {
+                  (ref as React.MutableRefObject<HTMLInputElement | null>).current = element;
+                }
+              }}
               error={props.error ?? fieldState.error?.message}
             />
           )}

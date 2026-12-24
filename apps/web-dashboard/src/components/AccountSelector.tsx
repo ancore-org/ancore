@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { ChevronDown, Search, Check, User } from 'lucide-react';
 import { cn } from '@ancore/ui-kit';
 import type { AccountData } from '../types/dashboard';
+import { formatAssetAmount } from '../lib/format-asset-amount';
 
 export interface AccountSelectorProps {
   accounts: AccountData[];
@@ -175,7 +176,7 @@ export const AccountSelector: React.FC<AccountSelectorProps> = ({
                       <div className="flex-1 min-w-0">
                         <div className="font-medium truncate">{formatAddress(account.address)}</div>
                         <div className="text-xs text-muted-foreground">
-                          Balance: {account.balance.toFixed(2)} • Status: {account.status}
+                          Balance: {formatAssetAmount(account.balance)} • Status: {account.status}
                         </div>
                       </div>
                       {currentAccount?.address === account.address && (

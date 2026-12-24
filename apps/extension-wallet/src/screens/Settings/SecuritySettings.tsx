@@ -2,7 +2,7 @@ import * as React from 'react';
 import { changeVaultPassword, verifyVaultPassword } from '@/security/vault-export';
 import { validatePasswordStrength } from '@ancore/crypto';
 import { AlertTriangle, Eye, EyeOff, Check, Copy, Monitor, X } from 'lucide-react';
-import { Button, Input } from '@ancore/ui-kit';
+import { Button, Input, useToast } from '@ancore/ui-kit';
 import {
   VaultExportError,
   revealVaultSecret,
@@ -753,6 +753,8 @@ function SecurityMenu({
   const { policy } = useTransferPolicy();
   const timeoutLabel = TIMEOUT_OPTIONS.find((o) => o.value === autoLockTimeout)?.label ?? 'Custom';
   const countdown = useAutoLockCountdown(autoLockTimeout);
+  const { showError } = useToast();
+  const [passwordError, setPasswordError] = React.useState('');
 
   return (
     <div className="flex flex-col gap-4 p-4">
@@ -787,28 +789,32 @@ function SecurityMenu({
           value={requirePasswordForSensitiveActions ? 'Enabled' : 'Disabled'}
           onClick={async () => {
             if (requirePasswordForSensitiveActions) {
+              setPasswordError('');
               onRequirePasswordForSensitiveActionsChange(false);
               return;
             }
 
-            try {
-              const password = window.prompt(
-                'Enter your wallet password to enable password protection for exports'
-              );
-              if (!password) return;
+            setPasswordError('');
+            const password = window.prompt(
+              'Enter your wallet password to enable password protection for exports'
+            );
+            if (!password) return;
 
+            try {
               // SecureStorageManager has no static `shared`/`unlock`; the old
               // call threw on every attempt. verifyVaultPassword re-auths
               // against the real vault and re-locks it.
-              if (!(await verifyVaultPassword(password))) {
-                throw new Error('invalid password');
+              const valid = await verifyVaultPassword(password);
+              if (!valid) {
+                setPasswordError('Incorrect password. Cannot enable password protection.');
+                return;
               }
 
               onRequirePasswordForSensitiveActionsChange(true);
             } catch (err) {
               // do not log plaintext; show minimal error
-
-              alert('Incorrect password. Cannot enable password protection.');
+              setPasswordError('');
+              showError('Could not verify your password. Please try again.');
             }
           }}
         />
@@ -819,6 +825,11 @@ function SecurityMenu({
           onClick={() => onEnableLockShortcutChange(!enableLockShortcut)}
         />
       </div>
+      {passwordError && (
+        <p role="alert" className="px-1 text-sm text-destructive">
+          {passwordError}
+        </p>
+      )}
       <p className="px-1 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
         Danger Zone
       </p>

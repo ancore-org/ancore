@@ -12,6 +12,12 @@ const MASTER_SALT_STORAGE_KEY = 'master_salt';
 const VERIFICATION_PAYLOAD_STORAGE_KEY = 'verification_payload';
 const DEFAULT_DATA_KEYS = ['account', 'sessionKeys', 'recentRecipients'] as const;
 
+function assertValidPassword(password: unknown, label: string): asserts password is string {
+  if (typeof password !== 'string' || password.length === 0) {
+    throw new InvalidPasswordError(`${label} must be a non-empty string`);
+  }
+}
+
 function toArrayBufferView(value: Uint8Array): Uint8Array<ArrayBuffer> {
   const normalized = new Uint8Array(new ArrayBuffer(value.byteLength));
   normalized.set(value);
@@ -47,12 +53,6 @@ function base64ToBuffer(base64: string): ArrayBuffer {
  * vault protected by an empty password; the encryption modules already refuse
  * one, and the manager must agree with them (#1803).
  */
-function assertValidPassword(password: unknown, name: string): asserts password is string {
-  if (typeof password !== 'string' || password.length === 0) {
-    throw new InvalidPasswordError(`${name} must be a non-empty string`);
-  }
-}
-
 function isLegacyStorageAdapter(
   storage: PlatformStorageAdapter | StorageAdapter
 ): storage is StorageAdapter {
@@ -353,6 +353,7 @@ export class SecureStorageManager {
   private async verifyPassword(): Promise<boolean> {
     const payload = await this.readEncryptedPayload(VERIFICATION_PAYLOAD_STORAGE_KEY);
     if (!payload) {
+      this.encryptionKey = null;
       return false;
     }
 

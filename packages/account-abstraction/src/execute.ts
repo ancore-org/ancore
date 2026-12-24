@@ -12,6 +12,81 @@ import {
 } from '@stellar/stellar-sdk';
 import { AccountContract } from './account-contract';
 import { mapContractError } from './errors';
+import { addressToScVal, symbolToScVal } from './xdr-utils';
+
+/** Domain separator for execute() signing payloads; must match the account contract. */
+export const EXECUTE_SIGNING_DOMAIN_TAG = 'ancore_execute_v1';
+
+/** Parameters used to build the canonical execute() signing payload. */
+export interface ExecuteSigningPayloadParams {
+  /** Address of the account contract that will verify the signature. */
+  accountContract: string;
+  to: string;
+  functionName: string;
+  args: xdr.ScVal[];
+  nonce: number | bigint;
+}
+
+/**
+ * Build the canonical execute() signing payload as XDR-encoded ScVal bytes.
+ * The returned bytes must be signed as-is by the session key and match
+ * canonical_execute_signing_payload in contracts/account.
+ */
+export function buildExecuteSigningPayload({
+  accountContract,
+  to,
+  functionName,
+  args,
+  nonce,
+}: ExecuteSigningPayloadParams): Buffer {
+  return Buffer.concat([
+    addressToScVal(accountContract).toXDR(),
+    symbolToScVal(EXECUTE_SIGNING_DOMAIN_TAG).toXDR(),
+    addressToScVal(to).toXDR(),
+    symbolToScVal(functionName).toXDR(),
+    xdr.ScVal.scvVec(args).toXDR(),
+    xdr.ScVal.scvU64(new xdr.Uint64(BigInt(nonce))).toXDR(),
+  ]);
+}
+
+/**
+ * Domain tag prepended to the canonical execute signing payload.
+ * Must match `EXECUTE_DOMAIN_TAG` in `contracts/account/src/lib.rs`.
+ */
+export const EXECUTE_DOMAIN_TAG = 'account-abstraction:execute';
+
+/**
+ * Build the canonical execute signing payload.
+ *
+ * Layout (all XDR-encoded, concatenated):
+ *   XDR(accountContractAddress) || XDR(domainTag) || XDR(to) || XDR(function) || XDR(args) || XDR(nonce)
+ *
+ * Binding the account contract address prevents a signature produced for one
+ * account from being replayed on another account sharing the same session key.
+ */
+export function buildExecuteSigningPayload(
+  accountContractAddress: string,
+  to: string,
+  functionName: string,
+  args: xdr.ScVal[],
+  nonce: number | bigint
+): Buffer {
+  const addressScVal = nativeToScVal(accountContractAddress, { type: 'address' });
+  const domainScVal = nativeToScVal(EXECUTE_DOMAIN_TAG, { type: 'string' });
+  const toScVal = nativeToScVal(to, { type: 'address' });
+  const functionScVal = nativeToScVal(functionName, { type: 'string' });
+  const argsScVal = xdr.ScVal.scvVec(args);
+  const nonceScVal = nativeToScVal(BigInt(nonce), { type: 'u64' });
+
+  return Buffer.concat([
+    addressScVal.toXDR(),
+    domainScVal.toXDR(),
+    toScVal.toXDR(),
+    functionScVal.toXDR(),
+    argsScVal.toXDR(),
+    nonceScVal.toXDR(),
+  ]);
+}
 
 /** Options for executing contract calls */
 export interface ExecuteOptions {

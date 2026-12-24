@@ -87,8 +87,12 @@ export const loadMobileWalletEnvironment = (
   const accountContractId = source.ANCORE_ACCOUNT_CONTRACT_ID?.trim();
 
   if (!accountContractId) {
+    const isDev = typeof __DEV__ !== 'undefined' && __DEV__;
+    const hint = isDev
+      ? 'Set ANCORE_ACCOUNT_CONTRACT_ID in your .env file or host environment.'
+      : 'This release build is missing required configuration. Set ANCORE_ACCOUNT_CONTRACT_ID in the host environment (e.g. Expo app config / react-native-config) before building.';
     throw new MobileWalletEnvironmentError(
-      'ANCORE_ACCOUNT_CONTRACT_ID is required to initialize the mobile wallet SDK client.'
+      `ANCORE_ACCOUNT_CONTRACT_ID is required to initialize the mobile wallet SDK client. ${hint}`
     );
   }
 
@@ -123,7 +127,19 @@ export const loadMobileWalletEnvironment = (
     walletConnectProjectId: source.WALLETCONNECT_PROJECT_ID?.trim() || undefined,
     remoteConfigUrl: source.ANCORE_MOBILE_REMOTE_CONFIG_URL?.trim() || undefined,
     appVersion: source.ANCORE_MOBILE_APP_VERSION?.trim() || undefined,
-    remoteConfigBypass: source.ANCORE_MOBILE_REMOTE_CONFIG_BYPASS?.trim() === 'true',
+    remoteConfigBypass: (() => {
+      const bypassRequested = source.ANCORE_MOBILE_REMOTE_CONFIG_BYPASS?.trim() === 'true';
+      if (!bypassRequested) {
+        return false;
+      }
+      if (typeof __DEV__ !== 'undefined' && __DEV__) {
+        return true;
+      }
+      console.warn(
+        'ANCORE_MOBILE_REMOTE_CONFIG_BYPASS is only honored in development builds; ignoring it.'
+      );
+      return false;
+    })(),
   };
 };
 
@@ -131,6 +147,7 @@ export const loadMobileWalletEnvironment = (
 export const loadMobileWalletEnvironmentFromEnv = (): MobileWalletEnvironment => {
   const source: MobileWalletEnvSource = {
     ANCORE_ACCOUNT_CONTRACT_ID: process.env.ANCORE_ACCOUNT_CONTRACT_ID,
+    ANCORE_MOBILE_ENV: process.env.ANCORE_MOBILE_ENV,
     ANCORE_MOBILE_NETWORK: process.env.ANCORE_MOBILE_NETWORK,
     ANCORE_MOBILE_RPC_URL: process.env.ANCORE_MOBILE_RPC_URL,
     ANCORE_MOBILE_NETWORK_PASSPHRASE: process.env.ANCORE_MOBILE_NETWORK_PASSPHRASE,

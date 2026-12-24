@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+import { useContacts } from '../useContacts';
 import {
   addContact,
   updateContact,
@@ -235,5 +237,46 @@ describe('toggleFavorite', () => {
     const existing = [makeContact({ id: '1' })];
     toggleFavorite(existing, '1');
     expect(existing[0].isFavorite).toBe(false);
+  });
+});
+
+// ── useContacts ───────────────────────────────────────────────────────────────
+
+describe('useContacts', () => {
+  beforeEach(() => {
+    store = {};
+  });
+
+  it('sets error to DuplicateAliasError after a duplicate add', () => {
+    store[CONTACTS_STORAGE_KEY] = JSON.stringify([makeContact({ id: '1', alias: 'Alice' })]);
+    const { result } = renderHook(() => useContacts());
+
+    act(() => {
+      expect(() => result.current.addContact({ alias: 'alice', address: ADDR_B })).toThrow(
+        DuplicateAliasError
+      );
+    });
+
+    expect(result.current.error).toBeInstanceOf(DuplicateAliasError);
+    expect(result.current.contacts).toHaveLength(1);
+  });
+
+  it('clears error after the next successful mutation', () => {
+    store[CONTACTS_STORAGE_KEY] = JSON.stringify([makeContact({ id: '1', alias: 'Alice' })]);
+    const { result } = renderHook(() => useContacts());
+
+    act(() => {
+      expect(() => result.current.addContact({ alias: 'alice', address: ADDR_B })).toThrow(
+        DuplicateAliasError
+      );
+    });
+    expect(result.current.error).toBeInstanceOf(DuplicateAliasError);
+
+    act(() => {
+      result.current.addContact({ alias: 'Bob', address: ADDR_B });
+    });
+
+    expect(result.current.error).toBeNull();
+    expect(result.current.contacts).toHaveLength(2);
   });
 });

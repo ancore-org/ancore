@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import {
   deriveKeypairFromMnemonic,
   validatePasswordStrength,
@@ -111,9 +111,20 @@ export function useOnboarding(options: UseOnboardingOptions = {}) {
   const [state, setState] = useState<OnboardingState>(DEFAULT_STATE);
   const setAccountInStore = useAccountStore((s) => s.setAccount);
 
-  // Lazily build a deploy client once per hook instance. Tests inject a mock.
-  const [deployClient] = useState<DeployClient>(
-    () => options.deployClient ?? createDeployClient({ network: options.network ?? 'testnet' })
+  // Tests inject a mock client. Otherwise each network gets its own client,
+  // built lazily and reused for the lifetime of the hook instance.
+  const injectedDeployClient = options.deployClient;
+  const deployClientsRef = useRef(new Map<Network, DeployClient>());
+  const getDeployClient = useCallback(
+    (network: Network): DeployClient => {
+      if (injectedDeployClient) return injectedDeployClient;
+      const existing = deployClientsRef.current.get(network);
+      if (existing) return existing;
+      const client = createDeployClient({ network });
+      deployClientsRef.current.set(network, client);
+      return client;
+    },
+    [injectedDeployClient]
   );
 
   /**
@@ -257,10 +268,8 @@ export function useOnboarding(options: UseOnboardingOptions = {}) {
    * passed to the deploy call and dropped when this function returns.
    */
   const deployAccount = useCallback(
-    // Network is fixed at deploy-client construction (see useOnboarding options);
-    // the positional arg is kept for call-site compatibility with the flow.
     async (
-      _network: Network = 'testnet'
+      network: Network = 'testnet'
     ): Promise<{ publicKey: string; contractId: string; txHash?: string } | null> => {
       if (!state.mnemonic) {
         setState((prev: OnboardingState) => ({ ...prev, error: 'No mnemonic generated' }));
@@ -290,7 +299,7 @@ export function useOnboarding(options: UseOnboardingOptions = {}) {
       );
 
       try {
-        const { contractId, txHash } = await deployClient.deployAccount({
+        const { contractId, txHash } = await getDeployClient(network).deployAccount({
           ownerPublicKey: publicKey,
           signer,
         });
@@ -355,7 +364,7 @@ export function useOnboarding(options: UseOnboardingOptions = {}) {
         signer = null;
       }
     },
-    [state.mnemonic, state.password, deployClient, setAccountInStore]
+    [state.mnemonic, state.password, getDeployClient, setAccountInStore]
   );
 
   /**

@@ -12,15 +12,20 @@
  */
 
 import { randomUUID } from 'crypto';
-import type { Pool } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import type {
   CreateScheduledTransferInput,
   ScheduledTransfer,
   ScheduledTransferExecutionLog,
+  ScheduledTransferExecutionPatch,
   ScheduledTransferStatus,
 } from './types';
 
-const LEASE_TTL_MS = 30_000; // 30 s; must exceed max relay round-trip time
+export const SCHEDULED_TRANSFER_LEASE_TTL_MS = 30_000;
+type Queryable = Pick<Pool, 'query'>;
+
+export const LEASE_TTL_MS = 30_000; // 30 s; must exceed max relay round-trip time
+export const LEASE_RENEWAL_INTERVAL_MS = 10_000; // Renew lease well before TTL expiry
 
 function rowToTransfer(row: Record<string, unknown>): ScheduledTransfer {
   return {
@@ -38,12 +43,16 @@ function rowToTransfer(row: Record<string, unknown>): ScheduledTransfer {
     note: row.note as string | undefined,
     userApprovedAt: (row.user_approved_at as Date).toISOString(),
     relayPayload: row.relay_payload as ScheduledTransfer['relayPayload'],
+    transferPolicy: row.transfer_policy
+      ? (row.transfer_policy as ScheduledTransfer['transferPolicy'])
+      : undefined,
     consecutiveFailures: row.consecutive_failures as number,
     createdAt: (row.created_at as Date).toISOString(),
     updatedAt: (row.updated_at as Date).toISOString(),
     lastExecutionAt: row.last_execution_at
       ? (row.last_execution_at as Date).toISOString()
       : undefined,
+    failureReason: row.failure_reason ? (row.failure_reason as string) : undefined,
   };
 }
 
@@ -52,9 +61,10 @@ function rowToExecution(row: Record<string, unknown>): ScheduledTransferExecutio
     id: row.id as string,
     scheduledTransferId: row.scheduled_transfer_id as string,
     executedAt: (row.executed_at as Date).toISOString(),
-    outcome: row.outcome as 'success' | 'failed',
-    transactionId: row.transaction_id as string | undefined,
-    error: row.error as string | undefined,
+    outcome: row.outcome as ScheduledTransferExecutionLog['outcome'],
+    nonce: row.nonce != null ? Number(row.nonce) : undefined,
+    transactionId: (row.transaction_id as string | null) ?? undefined,
+    error: (row.error as string | null) ?? undefined,
   };
 }
 
@@ -70,8 +80,8 @@ export class PgScheduledTransferStore {
     const result = await this.pool.query<Record<string, unknown>>(
       `INSERT INTO scheduled_transfers
          (account_id, caller_id, to_address, amount, asset, frequency,
-          start_at, next_run_at, end_at, note, relay_payload, user_approved_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+          start_at, next_run_at, end_at, note, relay_payload, transfer_policy, user_approved_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
        RETURNING *`,
       [
         input.accountAddress,
@@ -85,6 +95,7 @@ export class PgScheduledTransferStore {
         input.endAt ? new Date(input.endAt) : null,
         input.note ?? null,
         JSON.stringify(input.relayPayload),
+        input.transferPolicy ? JSON.stringify(input.transferPolicy) : null,
         now,
       ]
     );
@@ -133,29 +144,47 @@ export class PgScheduledTransferStore {
 
   async updateAfterExecution(
     id: string,
-    patch: Pick<
-      ScheduledTransfer,
-      'status' | 'nextRunAt' | 'lastExecutionAt' | 'consecutiveFailures'
-    >
+    patch: ScheduledTransferExecutionPatch,
+    queryable: Queryable = this.pool
   ): Promise<ScheduledTransfer | undefined> {
-    const result = await this.pool.query<Record<string, unknown>>(
+    const result = await queryable.query<Record<string, unknown>>(
       `UPDATE scheduled_transfers
        SET status = $1,
            next_run_at = $2,
            last_execution_at = $3,
            consecutive_failures = $4,
+           failure_reason = $5,
            updated_at = NOW()
-       WHERE id = $5
+       WHERE id = $6
+         AND EXISTS (
+           SELECT 1
+           FROM scheduled_transfer_leases
+           WHERE transfer_id = $6
+             AND worker_id = $7
+             AND expires_at > NOW()
+         )
        RETURNING *`,
       [
         patch.status,
         new Date(patch.nextRunAt),
         patch.lastExecutionAt ? new Date(patch.lastExecutionAt) : null,
         patch.consecutiveFailures,
+        patch.failureReason ?? null,
         id,
+        this.workerId,
       ]
     );
     return result.rows[0] ? rowToTransfer(result.rows[0]) : undefined;
+  }
+
+  async hasPendingExecution(scheduledTransferId: string): Promise<boolean> {
+    const result = await this.pool.query<Record<string, unknown>>(
+      `SELECT 1 FROM scheduled_transfer_executions
+       WHERE scheduled_transfer_id = $1 AND outcome = 'pending'
+       LIMIT 1`,
+      [scheduledTransferId]
+    );
+    return (result.rowCount ?? result.rows.length) > 0;
   }
 
   async listDue(now: Date): Promise<ScheduledTransfer[]> {
@@ -166,6 +195,10 @@ export class PgScheduledTransferStore {
        WHERE st.status = 'active'
          AND st.next_run_at <= $1
          AND stl.transfer_id IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM scheduled_transfer_executions ste
+           WHERE ste.scheduled_transfer_id = st.id AND ste.outcome = 'pending'
+         )
        ORDER BY st.next_run_at ASC`,
       [now]
     );
@@ -180,19 +213,36 @@ export class PgScheduledTransferStore {
    * Returns true if this worker now holds the lease.
    */
   async tryAcquireLease(id: string): Promise<boolean> {
-    const expiresAt = new Date(Date.now() + LEASE_TTL_MS);
     const result = await this.pool.query(
       `INSERT INTO scheduled_transfer_leases (transfer_id, worker_id, expires_at)
-       VALUES ($1, $2, $3)
+       VALUES ($1, $2, NOW() + ($3 * INTERVAL '1 millisecond'))
        ON CONFLICT (transfer_id) DO UPDATE
          SET worker_id = EXCLUDED.worker_id,
              acquired_at = NOW(),
-             expires_at = EXCLUDED.expires_at
+             expires_at = NOW() + ($3 * INTERVAL '1 millisecond')
          WHERE scheduled_transfer_leases.expires_at < NOW()
        RETURNING worker_id`,
-      [id, this.workerId, expiresAt]
+      [id, this.workerId, LEASE_TTL_MS]
     );
     // If the INSERT/UPDATE succeeded and we own the row, we got the lease
+    if (!result.rowCount || result.rowCount === 0) return false;
+    return (result.rows[0] as { worker_id: string }).worker_id === this.workerId;
+  }
+
+  /**
+   * Extend the active lease held by this worker using the database clock so
+   * a slow relay execution does not lose its lease mid-flight.
+   */
+  async renewLease(id: string): Promise<boolean> {
+    const result = await this.pool.query(
+      `UPDATE scheduled_transfer_leases
+       SET expires_at = NOW() + ($3 * INTERVAL '1 millisecond')
+       WHERE transfer_id = $1
+         AND worker_id = $2
+         AND expires_at > NOW()
+       RETURNING worker_id`,
+      [id, this.workerId, LEASE_TTL_MS]
+    );
     if (!result.rowCount || result.rowCount === 0) return false;
     return (result.rows[0] as { worker_id: string }).worker_id === this.workerId;
   }
@@ -209,6 +259,10 @@ export class PgScheduledTransferStore {
     return this.tryAcquireLease(id);
   }
 
+  renewProcessing(id: string): Promise<boolean> {
+    return this.renewLease(id);
+  }
+
   releaseProcessing(id: string): Promise<void> {
     return this.releaseLease(id);
   }
@@ -216,12 +270,13 @@ export class PgScheduledTransferStore {
   // ── Execution logs ───────────────────────────────────────────────────────────
 
   async appendExecution(
-    log: Omit<ScheduledTransferExecutionLog, 'id'>
+    log: Omit<ScheduledTransferExecutionLog, 'id'>,
+    queryable: Queryable = this.pool
   ): Promise<ScheduledTransferExecutionLog> {
-    const result = await this.pool.query<Record<string, unknown>>(
+    const result = await queryable.query<Record<string, unknown>>(
       `INSERT INTO scheduled_transfer_executions
-         (scheduled_transfer_id, executed_at, outcome, transaction_id, error)
-       VALUES ($1, $2, $3, $4, $5)
+         (scheduled_transfer_id, executed_at, outcome, transaction_id, error, nonce)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
       [
         log.scheduledTransferId,
@@ -229,9 +284,62 @@ export class PgScheduledTransferStore {
         log.outcome,
         log.transactionId ?? null,
         log.error ?? null,
+        log.nonce ?? null,
       ]
     );
     return rowToExecution(result.rows[0]);
+  }
+
+  /**
+   * Atomically finalize a pending execution row and advance the transfer schedule
+   * within a single PostgreSQL transaction so both commit or roll back together.
+   */
+  async completeExecution(
+    pendingExecutionId: string,
+    log: Omit<ScheduledTransferExecutionLog, 'id'>,
+    patch: ScheduledTransferExecutionPatch
+  ): Promise<{
+    execution: ScheduledTransferExecutionLog;
+    transfer: ScheduledTransfer | undefined;
+  }> {
+    const client: PoolClient = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const execResult = await client.query<Record<string, unknown>>(
+        `UPDATE scheduled_transfer_executions
+         SET executed_at = $1,
+             outcome = $2,
+             transaction_id = $3,
+             error = $4,
+             nonce = COALESCE($5, nonce)
+         WHERE id = $6 AND scheduled_transfer_id = $7 AND outcome = 'pending'
+         RETURNING *`,
+        [
+          new Date(log.executedAt),
+          log.outcome,
+          log.transactionId ?? null,
+          log.error ?? null,
+          log.nonce ?? null,
+          pendingExecutionId,
+          log.scheduledTransferId,
+        ]
+      );
+      if (!execResult.rows[0]) {
+        throw new Error(`Pending execution ${pendingExecutionId} not found`);
+      }
+
+      const transfer = await this.updateAfterExecution(log.scheduledTransferId, patch, client);
+      await client.query('COMMIT');
+      return {
+        execution: rowToExecution(execResult.rows[0]),
+        transfer,
+      };
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async listExecutions(scheduledTransferId: string): Promise<ScheduledTransferExecutionLog[]> {

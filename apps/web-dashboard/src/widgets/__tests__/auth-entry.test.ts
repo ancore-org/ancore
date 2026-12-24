@@ -1,14 +1,13 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { buildAuthEntryPayload, type AuthEntryPayloadInput } from '../auth-entry';
 
 describe('Auth-Entry Payload Builder - Test Matrix', () => {
-  // Stable fixture to prevent test flakiness
   const defaultValidInput: AuthEntryPayloadInput = {
     networkPassphrase: 'Test SDF Network ; September 2015',
     contractId: 'CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM',
     nonce: 12345n,
     signature: 'base64SignatureStr==',
-    expiration: 1700000000,
+    expiration: Math.floor(Date.now() / 1000) + 3600,
   };
 
   describe('Valid Permutations', () => {
@@ -35,7 +34,10 @@ describe('Auth-Entry Payload Builder - Test Matrix', () => {
       },
       {
         scenario: 'boundary value: future expiration',
-        input: { ...defaultValidInput, expiration: 2000000000 },
+        input: {
+          ...defaultValidInput,
+          expiration: (defaultValidInput.expiration ?? 0) + 3600,
+        },
       },
     ];
 
@@ -87,10 +89,31 @@ describe('Auth-Entry Payload Builder - Test Matrix', () => {
         input: { ...defaultValidInput, expiration: 1000 },
         expectedError: /expiration must be in the future/i,
       },
+      {
+        scenario: 'past expiration timestamp 1600000000',
+        input: { ...defaultValidInput, expiration: 1600000000 },
+        expectedError: /expiration must be in the future/i,
+      },
     ];
 
     it.each(invalidMatrix)('throws error - $scenario', ({ input, expectedError }) => {
       expect(() => buildAuthEntryPayload(input)).toThrowError(expectedError);
+    });
+
+    it('throws error when expiration equals the current time', () => {
+      const nowMs = new Date('2026-12-18T12:00:00.000Z').getTime();
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(nowMs);
+
+      try {
+        expect(() =>
+          buildAuthEntryPayload({
+            ...defaultValidInput,
+            expiration: Math.floor(nowMs / 1000),
+          })
+        ).toThrowError(/expiration must be in the future/i);
+      } finally {
+        nowSpy.mockRestore();
+      }
     });
   });
 });

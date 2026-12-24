@@ -128,4 +128,50 @@ describe('ReviewScreen memo-required validation (#1448)', () => {
     await user.click(screen.getByText('Confirm Recipient'));
     expect(screen.getByRole('button', { name: /Continue to Sign/i })).toBeEnabled();
   });
+
+  it('warns and requires acknowledgement when the memo check rejects on mainnet', async () => {
+    vi.mocked(checkMemoRequired).mockClear();
+    vi.mocked(checkMemoRequired).mockRejectedValueOnce(new Error('stellar.expert unavailable'));
+    const user = userEvent.setup();
+
+    render(
+      <ReviewScreen transaction={mainnetTx} onBack={() => undefined} onConfirm={() => undefined} />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('memo-check-failed-warning')).toBeInTheDocument();
+    });
+    expect(
+      screen.getByText(/could not verify whether this address requires a memo/i)
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByText('Confirm Recipient'));
+    expect(screen.getByRole('button', { name: /Continue to Sign/i })).toBeDisabled();
+
+    await user.click(screen.getByTestId('memo-check-ack'));
+    expect(screen.getByRole('button', { name: /Continue to Sign/i })).toBeEnabled();
+  });
+
+  it('retries a failed memo check and clears the warning on success', async () => {
+    vi.mocked(checkMemoRequired).mockClear();
+    vi.mocked(checkMemoRequired)
+      .mockRejectedValueOnce(new Error('stellar.expert unavailable'))
+      .mockResolvedValueOnce(false);
+    const user = userEvent.setup();
+
+    render(
+      <ReviewScreen transaction={mainnetTx} onBack={() => undefined} onConfirm={() => undefined} />
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('memo-check-failed-warning')).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByTestId('memo-check-retry'));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('memo-check-failed-warning')).not.toBeInTheDocument();
+    });
+    expect(checkMemoRequired).toHaveBeenCalledTimes(2);
+  });
 });

@@ -9,6 +9,8 @@
 
 import type { WalletState } from '@ancore/types';
 import type { ServiceHealthResult } from '@/config/urls';
+import type { StellarNetwork } from '@ancore/wallet-shared';
+import type { TransactionScanResult } from '@/security/transaction-scanner';
 
 /**
  * Registry of all messages exchanged between extension contexts.
@@ -26,11 +28,20 @@ export interface Messages {
     response: { txId: string };
   };
   SIGN_TRANSACTION: {
-    request: { xdr: string; networkPassphrase: string };
+    request: { xdr: string; networkPassphrase: string; overrideRisk?: boolean };
     response:
       | { signedXdr: string }
       | { error: string }
       | { requiresHardware: true; xdr: string; networkPassphrase: string };
+  };
+  SCAN_TRANSACTION: {
+    request: {
+      xdr: string;
+      network?: StellarNetwork;
+      accountAddress?: string;
+      origin?: string;
+    };
+    response: TransactionScanResult;
   };
   SIGN_MESSAGE: {
     request: { message: string; networkPassphrase?: string };

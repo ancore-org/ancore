@@ -16,7 +16,12 @@ describe('i18n initialization', () => {
 
   it('resolves nested settings keys used by SettingsScreen', () => {
     expect(i18n.t('settings.groups.security')).toBe('Security');
-    expect(i18n.t('settings.toastDemo.success.message')).toBe('Payment sent successfully!');
+    expect(i18n.t('settings.groups.privacy')).toBe('Privacy');
+  });
+
+  it('drops the removed demo toast keys', () => {
+    expect(i18n.exists('settings.groups.notificationsDemo')).toBe(false);
+    expect(i18n.exists('settings.toastDemo.success.message')).toBe(false);
   });
 });
 
