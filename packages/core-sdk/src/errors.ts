@@ -396,6 +396,26 @@ export class InvalidAmountError extends AncoreSdkError {
 }
 
 // ---------------------------------------------------------------------------
+// Vault password errors
+// ---------------------------------------------------------------------------
+
+/**
+ * Thrown by `SecureStorageManager` when a vault password argument is not a
+ * non-empty string. Raised before any key derivation or storage write, so an
+ * invalid password can never create, unlock or re-key a vault (#1803).
+ *
+ * This is an argument error, distinct from a *wrong* password: `unlock` and
+ * `changePassword` still return `false` for a well-formed but incorrect one.
+ */
+export class InvalidPasswordError extends AncoreSdkError {
+  constructor(message = 'Password must be a non-empty string') {
+    super('INVALID_PASSWORD', message);
+    this.name = 'InvalidPasswordError';
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // StrKey validation errors + helpers
 // ---------------------------------------------------------------------------
 

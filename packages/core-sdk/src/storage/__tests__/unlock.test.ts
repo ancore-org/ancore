@@ -11,7 +11,8 @@ if (!globalThis.atob) {
   globalThis.atob = (str: string) => Buffer.from(str, 'base64').toString('binary');
 }
 
-import { InvalidPasswordError, SecureStorageManager } from '../secure-storage-manager';
+import { InvalidPasswordError } from '../../errors';
+import { SecureStorageManager } from '../secure-storage-manager';
 import { StorageAdapter } from '../types';
 
 class MockStorageAdapter implements StorageAdapter {
