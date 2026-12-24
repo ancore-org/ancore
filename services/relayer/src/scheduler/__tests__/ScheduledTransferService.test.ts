@@ -170,6 +170,9 @@ describe('ScheduledTransferService execution safeguards', () => {
     expect(executions[0].transactionId).toBe('tx-once');
   });
 
+<<<<<<< HEAD
+  it('persists the transferPolicy snapshot and passes it through relayRequest', async () => {
+=======
   it('pauses and records a denied execution when the schedule exceeds the daily limit', async () => {
     const store = new ScheduledTransferStore();
     const nonceStore = new MemoryNonceStore();
@@ -282,16 +285,110 @@ describe('ScheduledTransferService execution safeguards', () => {
   });
 
   it('does not re-execute across two ticks when updateAfterExecution rejects after a successful relay', async () => {
+>>>>>>> origin/main
     const store = new ScheduledTransferStore();
     const relayService = {
       executeRelay: jest.fn().mockResolvedValue({
         success: true,
+<<<<<<< HEAD
+        transactionId: 'tx-policy',
+=======
         transactionId: 'tx-post-bookkeeping-fail',
+>>>>>>> origin/main
         gasUsed: 100,
       }),
     };
     const service = new ScheduledTransferService(store, relayService as never);
     const start = new Date('2026-01-01T00:00:00.000Z');
+<<<<<<< HEAD
+    const transferPolicy = {
+      dailyLimit: '1000',
+      requiresStepUp: false,
+      stepUpThreshold: '500',
+    };
+    const transfer = await service.create(
+      { ...validBody(start.toISOString(), 'once'), transferPolicy },
+      'caller-a'
+    );
+
+    expect(store.getById(transfer.id)?.transferPolicy).toEqual(transferPolicy);
+
+    expect(await service.processDueTransfers(start)).toBe(1);
+    expect(relayService.executeRelay).toHaveBeenCalledTimes(1);
+    const relayRequest = relayService.executeRelay.mock.calls[0][0];
+    expect(relayRequest.transferPolicy).toEqual(transferPolicy);
+  });
+
+  it('does not submit a scheduled transfer above the daily limit and pauses it as policy-denied', async () => {
+    const store = new ScheduledTransferStore();
+    const relayService = {
+      executeRelay: jest.fn().mockResolvedValue({
+        success: false,
+        error: { code: 'POLICY_DENIED', message: 'Daily transfer limit exceeded' },
+        gasUsed: 0,
+      }),
+    };
+    const service = new ScheduledTransferService(store, relayService as never);
+    const start = new Date('2026-01-01T00:00:00.000Z');
+    const transferPolicy = {
+      dailyLimit: '5',
+      requiresStepUp: false,
+      stepUpThreshold: '100',
+    };
+    const transfer = await service.create(
+      { ...validBody(start.toISOString()), transferPolicy },
+      'caller-a'
+    );
+
+    expect(await service.processDueTransfers(start)).toBe(1);
+
+    const updated = store.getById(transfer.id);
+    expect(updated?.status).toBe('paused');
+    expect(updated?.failureReason).toMatch(/daily/i);
+
+    const executions = await service.listExecutions(transfer.id, 'caller-a');
+    expect(executions).toHaveLength(1);
+    expect(executions[0].outcome).toBe('policy_denied');
+    expect(executions[0].error).toMatch(/daily/i);
+
+    // Subsequent runs must not resubmit the paused schedule.
+    expect(await service.processDueTransfers(new Date('2026-01-02T00:00:00.000Z'))).toBe(0);
+  });
+
+  it('does not submit a step-up scheduled transfer without confirmation and pauses it', async () => {
+    const store = new ScheduledTransferStore();
+    const relayService = {
+      executeRelay: jest.fn().mockResolvedValue({
+        success: false,
+        error: { code: 'STEP_UP_REQUIRED', message: 'Step-up confirmation required' },
+        gasUsed: 0,
+      }),
+    };
+    const service = new ScheduledTransferService(store, relayService as never);
+    const start = new Date('2026-01-01T00:00:00.000Z');
+    const transferPolicy = {
+      dailyLimit: '1000',
+      requiresStepUp: true,
+      stepUpThreshold: '5',
+    };
+    const transfer = await service.create(
+      { ...validBody(start.toISOString()), transferPolicy },
+      'caller-a'
+    );
+
+    expect(await service.processDueTransfers(start)).toBe(1);
+
+    const updated = store.getById(transfer.id);
+    expect(updated?.status).toBe('paused');
+    expect(updated?.failureReason).toMatch(/step-up/i);
+
+    const executions = await service.listExecutions(transfer.id, 'caller-a');
+    expect(executions).toHaveLength(1);
+    expect(executions[0].outcome).toBe('policy_denied');
+    expect(executions[0].error).toMatch(/step-up/i);
+
+    expect(await service.processDueTransfers(new Date('2026-01-02T00:00:00.000Z'))).toBe(0);
+=======
     const transfer = await service.create(validBody(start.toISOString(), 'daily'), 'caller-a');
 
     const updateSpy = jest
@@ -351,5 +448,6 @@ describe('ScheduledTransferService execution safeguards', () => {
       0
     );
     expect(relayService.executeRelay).not.toHaveBeenCalled();
+>>>>>>> origin/main
   });
 });

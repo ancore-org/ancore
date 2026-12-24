@@ -47,6 +47,23 @@ describe('sanitizeText', () => {
     expect(sanitizeText(undefined)).toBe('');
     expect(sanitizeText(12345)).toBe('12345');
   });
+
+  it('preserves slashes and ampersands without HTML entities', () => {
+    const sanitized = sanitizeText('a/b & c');
+    expect(sanitized).toBe('a/b & c');
+    expect(sanitized).not.toContain('&amp;');
+    expect(sanitized).not.toContain('&#x2F;');
+  });
+
+  it('strips script and tag payloads while keeping plain text', () => {
+    const sanitized = sanitizeText('<script>alert(1)</script><b>a/b & c</b>');
+    expect(sanitized).not.toContain('<script>');
+    expect(sanitized).not.toContain('alert(1)');
+    expect(sanitized).not.toContain('<b>');
+    expect(sanitized).toContain('a/b & c');
+    expect(sanitized).not.toContain('&amp;');
+    expect(sanitized).not.toContain('&#x2F;');
+  });
 });
 
 describe('sanitize utilities', () => {
@@ -72,12 +89,30 @@ describe('sanitize utilities', () => {
   });
 
   describe('sanitizeString', () => {
-    it('escapes and truncates string to maxLength', () => {
+    it('strips tags and truncates string to maxLength', () => {
       const input = '<b>hello</b>'.repeat(20);
       const sanitized = sanitizeString(input, 30);
-      expect(sanitized).toContain('&lt;b&gt;');
+      expect(sanitized).toContain('hello');
       expect(sanitized).not.toContain('<b>');
+      expect(sanitized).not.toContain('&lt;b&gt;');
       expect(sanitized).not.toContain('<');
+      expect(sanitized.length).toBeLessThanOrEqual(30);
+    });
+
+    it('preserves slashes and ampersands without HTML entities', () => {
+      const sanitized = sanitizeString('a/b & c');
+      expect(sanitized).toBe('a/b & c');
+      expect(sanitized).not.toContain('&amp;');
+      expect(sanitized).not.toContain('&#x2F;');
+    });
+
+    it('still strips script and tag payloads', () => {
+      const sanitized = sanitizeString('<script>alert(1)</script>a/b & c');
+      expect(sanitized).not.toContain('<script>');
+      expect(sanitized).not.toContain('alert(1)');
+      expect(sanitized).toContain('a/b & c');
+      expect(sanitized).not.toContain('&amp;');
+      expect(sanitized).not.toContain('&#x2F;');
     });
 
     it('handles null and undefined', () => {
@@ -202,6 +237,15 @@ describe('sanitize utilities', () => {
       const meta = sanitizeDappMetadata(null);
       expect(meta.name).toBe('Unknown dApp');
       expect(meta.origin).toBe('Unknown origin');
+    });
+  });
+
+  describe('approval screen text rendering', () => {
+    it('renders sanitized description text without HTML entities', () => {
+      const description = sanitizeText('<script>alert(1)</script>a/b & c');
+      expect(description).toBe('a/b & c');
+      expect(description).not.toContain('&amp;');
+      expect(description).not.toContain('&#x2F;');
     });
   });
 });

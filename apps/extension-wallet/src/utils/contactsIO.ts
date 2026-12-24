@@ -30,11 +30,21 @@ export interface ContactBackupFile {
   contacts: ContactExportItem[];
 }
 
+export interface ContactImportConflict {
+  alias: string;
+  existingAddress: string;
+  incomingAddress: string;
+}
+
 export interface ImportContactsResult {
   imported: number;
   updated: number;
   skipped: number;
+<<<<<<< HEAD
+  conflicts: ContactImportConflict[];
+=======
   conflicts: number;
+>>>>>>> origin/main
   total: number;
 }
 
@@ -160,7 +170,11 @@ export function importContacts(
   let imported = 0;
   let updated = 0;
   let skipped = 0;
+<<<<<<< HEAD
+  const conflicts: ContactImportConflict[] = [];
+=======
   let conflicts = 0;
+>>>>>>> origin/main
 
   if (mode === 'replace') {
     store.clear();
@@ -181,10 +195,24 @@ export function importContacts(
 
       if (existing) {
         if (existing.address !== item.address) {
+<<<<<<< HEAD
+          // Never silently repoint an existing alias to a different address in merge mode.
+          conflicts.push({
+            alias: existing.alias,
+            existingAddress: existing.address,
+            incomingAddress: item.address,
+          });
+          skipped++;
+        } else if (existing.isFavorite !== item.isFavorite) {
+          store.updateContact(existing.id, {
+            isFavorite: item.isFavorite,
+          });
+=======
           // Never repoint an existing alias to a different address in merge mode.
           conflicts++;
         } else if (existing.isFavorite !== item.isFavorite) {
           store.updateContact(existing.id, { isFavorite: item.isFavorite });
+>>>>>>> origin/main
           updated++;
         } else {
           skipped++;
