@@ -6,6 +6,15 @@ export interface NonceStore {
   reserve(key: string, nonce: number): void | Promise<void>;
   release(key: string, nonce: number): void | Promise<void>;
   track(key: string, nonce: number): void | Promise<void>;
+  /**
+   * Atomically records the nonce and signals replay when it already exists.
+   * Throws (or rejects) with 'Nonce already used' on conflict.
+   */
+  reserve(key: string, nonce: number): void | Promise<void>;
+  /**
+   * Releases a previously reserved nonce so a failed execution can free it.
+   */
+  release(key: string, nonce: number): void | Promise<void>;
   clearExpired(): void | Promise<void>;
 }
 
@@ -99,6 +108,48 @@ export class MemoryNonceStore implements NonceStore {
       this.seen.set(key, keyStore);
     }
     keyStore.set(nonce, Date.now() + this.ttlMs);
+  }
+
+  /**
+   * Atomically checks and records the nonce in a single synchronous step.
+   * Throws 'Nonce already used' if the nonce is already reserved.
+   */
+  reserve(key: string, nonce: number): void {
+    this.evictExpired(key);
+
+    let keyStore = this.seen.get(key);
+    if (keyStore && keyStore.has(nonce)) {
+      nonceOperations.increment('replay');
+      rootLogger.warn(
+        { key: redactSessionKey(key), nonce, status: 'replay', outcome: 'validation_failed' },
+        'Nonce replay detected'
+      );
+      throw new Error('Nonce already used');
+    }
+
+    if (!keyStore) {
+      keyStore = new Map<number, number>();
+      this.seen.set(key, keyStore);
+    }
+    keyStore.set(nonce, Date.now() + this.ttlMs);
+
+    nonceOperations.increment('valid');
+    rootLogger.debug(
+      { key: redactSessionKey(key), nonce, status: 'reserved', outcome: 'success' },
+      'Nonce reserved'
+    );
+  }
+
+  /**
+   * Releases a previously reserved nonce.
+   */
+  release(key: string, nonce: number): void {
+    const keyStore = this.seen.get(key);
+    if (!keyStore) return;
+    keyStore.delete(nonce);
+    if (keyStore.size === 0) {
+      this.seen.delete(key);
+    }
   }
 
   /**
