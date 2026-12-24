@@ -43,13 +43,23 @@ describe('Account Overview Widgets', () => {
   describe('BalanceWidget', () => {
     it('renders balance correctly', () => {
       render(<BalanceWidget balance={100.5} />);
-      expect(screen.getByText('100.50 XLM')).toBeInTheDocument();
+      expect(screen.getByText('100.5 XLM')).toBeInTheDocument();
       expect(screen.getByText('Total Balance')).toBeInTheDocument();
+    });
+
+    it('renders sub-cent balances without rounding them to zero', () => {
+      render(<BalanceWidget balance={0.004} />);
+      expect(screen.getByText('0.004 XLM')).toBeInTheDocument();
+    });
+
+    it('keeps Stellar precision beyond four decimals', () => {
+      render(<BalanceWidget balance={1.2345678} />);
+      expect(screen.getByText('1.2345678 XLM')).toBeInTheDocument();
     });
 
     it('renders zero balance correctly', () => {
       render(<BalanceWidget balance={0} />);
-      expect(screen.getByText('0.00 XLM')).toBeInTheDocument();
+      expect(screen.getByText('0 XLM')).toBeInTheDocument();
     });
 
     it('renders loading state', () => {

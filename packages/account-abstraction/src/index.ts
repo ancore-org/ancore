@@ -8,6 +8,15 @@ export const AA_VERSION = '0.1.0';
 
 export { AccountContract } from './account-contract';
 export type { AccountContractReadOptions, InvocationArgs } from './account-contract';
+export {
+  EXECUTE_SIGNING_DOMAIN_TAG,
+  buildExecuteSigningPayload,
+  encodeContractArgs,
+  parseExecuteResult,
+  executeContract,
+  simulateExecute,
+} from './execute';
+export type { ExecuteOptions, ExecuteResult, ExecuteSigningPayloadParams } from './execute';
 
 export {
   AccountAbstractionClient,

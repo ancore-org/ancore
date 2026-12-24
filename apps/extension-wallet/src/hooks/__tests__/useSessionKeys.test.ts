@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useSessionKeys } from '../useSessionKeys';
 import * as AuthGuard from '@/router/AuthGuard';
 import * as sessionKeysStore from '@/stores/sessionKeys';
+import { useSettingsStore } from '@/stores/settings';
 import * as coreSdk from '@ancore/core-sdk';
 import type { SessionKey } from '@ancore/types';
 import { SessionPermission } from '@ancore/types';
@@ -28,6 +29,8 @@ describe('useSessionKeys', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    useSettingsStore.setState({ network: 'testnet' });
+    mockClientRefreshSessionKeyTtl.mockResolvedValue(undefined);
 
     vi.mocked(AuthGuard.useExtensionAuth).mockReturnValue({
       authState: {
@@ -91,10 +94,91 @@ describe('useSessionKeys', () => {
         await result.current.refreshSessionKey(mockSessionKey.publicKey, newExpiresAt);
       });
 
-      expect(mockClientRefreshSessionKeyTtl).toHaveBeenCalledWith({
-        publicKey: mockSessionKey.publicKey,
+      expect(mockClientRefreshSessionKeyTtl).toHaveBeenCalledWith(
+        {
+          publicKey: mockSessionKey.publicKey,
+          expiresAt: mockSessionKey.expiresAt,
+        },
+        expect.objectContaining({
+          sourceAccount: mockAccountAddress,
+          networkPassphrase: 'Test SDF Network ; September 2015',
+          server: expect.objectContaining({
+            getAccount: expect.any(Function),
+            simulateTransaction: expect.any(Function),
+          }),
+        })
+      );
+    });
+
+    it('should build RPC options for the configured network', async () => {
+      useSettingsStore.setState({ network: 'mainnet' });
+
+      const { result } = renderHook(() => useSessionKeys());
+      const newExpiresAt = mockSessionKey.expiresAt + 86400;
+
+      await act(async () => {
+        await result.current.refreshSessionKey(mockSessionKey.publicKey, newExpiresAt);
+      });
+
+      expect(mockClientRefreshSessionKeyTtl).toHaveBeenCalledWith(
+        expect.any(Object),
+        expect.objectContaining({
+          networkPassphrase: 'Public Global Stellar Network ; September 2015',
+        })
+      );
+    });
+
+    it('should await the on-chain refresh before finishing', async () => {
+      let resolveRefresh!: () => void;
+      const pendingRefresh = new Promise<void>((resolve) => {
+        resolveRefresh = resolve;
+      });
+      mockClientRefreshSessionKeyTtl.mockReturnValueOnce(pendingRefresh);
+
+      const { result } = renderHook(() => useSessionKeys());
+      const newExpiresAt = mockSessionKey.expiresAt + 86400;
+
+      let refreshPromise!: Promise<void>;
+      act(() => {
+        refreshPromise = result.current.refreshSessionKey(mockSessionKey.publicKey, newExpiresAt);
+      });
+
+      expect(result.current.isLoading).toBe(true);
+      expect(mockUpdateKey).toHaveBeenCalledWith(mockSessionKey.publicKey, {
+        expiresAt: newExpiresAt,
+      });
+
+      await act(async () => {
+        resolveRefresh();
+        await refreshPromise;
+      });
+
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.error).toBeNull();
+    });
+
+    it('should roll back when the on-chain refresh rejects', async () => {
+      mockClientRefreshSessionKeyTtl.mockRejectedValueOnce(new Error('RPC unavailable'));
+
+      const { result } = renderHook(() => useSessionKeys());
+      const newExpiresAt = mockSessionKey.expiresAt + 86400;
+
+      let thrown: unknown;
+      await act(async () => {
+        try {
+          await result.current.refreshSessionKey(mockSessionKey.publicKey, newExpiresAt);
+        } catch (err) {
+          thrown = err;
+        }
+      });
+
+      expect(thrown).toBeInstanceOf(Error);
+      expect((thrown as Error).message).toBe('RPC unavailable');
+      expect(mockUpdateKey).toHaveBeenLastCalledWith(mockSessionKey.publicKey, {
         expiresAt: mockSessionKey.expiresAt,
       });
+      expect(result.current.error).toBe('RPC unavailable');
+      expect(result.current.isLoading).toBe(false);
     });
 
     it('should rollback optimistic update on contract error', async () => {

@@ -68,11 +68,16 @@ describe('Toast', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+<<<<<<< HEAD
   it('stays visible while hovered and resumes dismissing after hover ends', () => {
+=======
+  it('pauses auto-dismiss while hovered and resumes on pointer leave', () => {
+>>>>>>> origin/main
     setup();
     fireEvent.click(screen.getByText('Show Toast'));
     const alert = screen.getByRole('alert');
 
+<<<<<<< HEAD
     fireEvent.mouseOver(alert);
     act(() => vi.advanceTimersByTime(5000));
     expect(alert).toBeInTheDocument();
@@ -80,10 +85,21 @@ describe('Toast', () => {
     fireEvent.mouseOut(alert);
     act(() => vi.advanceTimersByTime(3999));
     expect(alert).toBeInTheDocument();
+=======
+    act(() => vi.advanceTimersByTime(2000));
+    fireEvent.pointerEnter(alert);
+    act(() => vi.advanceTimersByTime(5000));
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+
+    fireEvent.pointerLeave(alert);
+    act(() => vi.advanceTimersByTime(1999));
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+>>>>>>> origin/main
     act(() => vi.advanceTimersByTime(1));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+<<<<<<< HEAD
   it('keeps an error toast visible while focus is inside it', () => {
     setup('error');
     fireEvent.click(screen.getByText('Show Toast'));
@@ -108,6 +124,26 @@ describe('Toast', () => {
     unmount();
     expect(clearSpy.mock.calls.length).toBeGreaterThan(callsBeforeUnmount);
     clearSpy.mockRestore();
+=======
+  it('pauses auto-dismiss while focused and clears timers on unmount', () => {
+    const { unmount } = setup();
+    fireEvent.click(screen.getByText('Show Toast'));
+    const dismissButton = screen.getByLabelText('Dismiss');
+
+    act(() => vi.advanceTimersByTime(2000));
+    fireEvent.focus(dismissButton);
+    act(() => vi.advanceTimersByTime(5000));
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+
+    fireEvent.blur(dismissButton);
+    act(() => vi.advanceTimersByTime(2000));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Show Toast'));
+    expect(vi.getTimerCount()).toBe(1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+>>>>>>> origin/main
   });
 
   it('dismisses on close button click', () => {

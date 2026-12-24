@@ -2,6 +2,7 @@ import { Badge, Card, CardContent, CardHeader, CardTitle, Button, cn } from '@an
 import { CopyButton } from '@/components/CopyButton';
 import type { TxStatus } from '@/hooks/useSendTransaction';
 import type { SendDraft } from '@/hooks/useSendDraft';
+import { getTransactionExplorerLink, type StellarNetwork } from '@/utils/explorer-links';
 import {
   CheckCircle2,
   XCircle,
@@ -21,6 +22,8 @@ interface StatusScreenProps {
   onClose?: () => void;
   /** Called when the user clicks Retry; parent resets to the send form with the draft. */
   onRetry?: (draft: SendDraft) => void;
+  /** Network the transaction was submitted to, used for the explorer link. */
+  network?: StellarNetwork;
 }
 
 const STATUS_CONFIG: Record<
@@ -77,8 +80,16 @@ const STATUS_CONFIG: Record<
  * `onRetry` with the preserved `failedDraft` so the parent flow can
  * rehydrate the send form without the user re-entering details.
  */
-export function StatusScreen({ txId, status, failedDraft, onClose, onRetry }: StatusScreenProps) {
+export function StatusScreen({
+  txId,
+  status,
+  failedDraft,
+  onClose,
+  onRetry,
+  network = 'testnet',
+}: StatusScreenProps) {
   const config = STATUS_CONFIG[status];
+  const explorerLink = getTransactionExplorerLink(txId, network);
 
   const handleRetry = () => {
     if (onRetry && failedDraft) {
@@ -147,7 +158,7 @@ export function StatusScreen({ txId, status, failedDraft, onClose, onRetry }: St
               <div className="flex items-center gap-2">
                 <CopyButton text={txId} label="Copy" testId="copy-tx-hash-btn" />
                 <a
-                  href={`https://stellar.expert/explorer/testnet/tx/${txId}`}
+                  href={explorerLink}
                   target="_blank"
                   rel="noreferrer"
                   className="text-cyan-400 hover:text-cyan-300 transition-colors flex items-center gap-1.5"

@@ -2,6 +2,7 @@ import React from 'react';
 import { Wallet, Hash, ShieldCheck, ShieldAlert, Shield } from 'lucide-react';
 import { MetricWidget } from './MetricWidget';
 import { AccountStatus } from '../hooks/useAccountOverview';
+import { formatAssetAmount } from '../lib/format-asset-amount';
 
 interface WidgetProps {
   isLoading?: boolean;
@@ -13,13 +14,7 @@ export const BalanceWidget: React.FC<WidgetProps & { balance?: number }> = ({
   isLoading,
   error,
 }) => {
-  const formattedBalance =
-    balance !== undefined
-      ? new Intl.NumberFormat('en-US', {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 4,
-        }).format(balance) + ' XLM'
-      : undefined;
+  const formattedBalance = balance !== undefined ? formatAssetAmount(balance) : undefined;
 
   return (
     <MetricWidget

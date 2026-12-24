@@ -40,6 +40,18 @@ describe('NonceStore', () => {
     expect(() => store.assertFresh(key2, 100)).not.toThrow();
   });
 
+  it('reserves atomically and releases failed reservations', () => {
+    const store = new MemoryNonceStore();
+    const key = 'session-reserve';
+
+    store.reserve(key, 200);
+    expect(() => store.reserve(key, 200)).toThrow('Nonce already used');
+    expect(() => store.assertFresh(key, 200)).toThrow('Nonce already used');
+
+    store.release(key, 200);
+    expect(() => store.assertFresh(key, 200)).not.toThrow();
+  });
+
   it('evicts expired nonces based on TTL', async () => {
     const store = new MemoryNonceStore(50); // 50ms TTL
     const key = 'session-1';

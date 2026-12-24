@@ -6,6 +6,15 @@ import {
   type StorageAdapter,
 } from '@ancore/core-sdk';
 import { getSharedStorageManager, resetSharedStorageManagerForTests } from './storage-manager';
+import {
+  checkUnlockRateLimit,
+  clearUnlockAttemptState,
+  loadUnlockAttemptState,
+  recordUnlockFailure,
+  saveUnlockAttemptState,
+  type UnlockAttemptState,
+  type UnlockRateLimitResult,
+} from '@/background/unlock-rate-limit';
 
 export type VaultExportKind = 'privateKey' | 'mnemonic';
 
@@ -35,14 +44,49 @@ export function zeroizeBuffer(buffer: Uint8Array): void {
   buffer.fill(0);
 }
 
+function throttledError(limit: UnlockRateLimitResult): VaultExportError {
+  return new VaultExportError(limit.message ?? 'Too many failed attempts. Try again later.');
+}
+
+async function loadAttemptStateForPasswordCheck(): Promise<UnlockAttemptState> {
+  const attemptState = await loadUnlockAttemptState();
+  const limit = checkUnlockRateLimit(attemptState);
+  if (limit.locked) {
+    throw throttledError(limit);
+  }
+  return attemptState;
+}
+
+async function recordFailedPasswordAttempt(attemptState: UnlockAttemptState): Promise<void> {
+  const nextState = recordUnlockFailure(attemptState);
+  await saveUnlockAttemptState(nextState);
+  const lockout = checkUnlockRateLimit(nextState);
+  if (lockout.locked) {
+    throw throttledError(lockout);
+  }
+}
+
 export async function verifyVaultPassword(
   password: string,
   options?: { storage?: StorageAdapter }
 ): Promise<boolean> {
+  const attemptState = await loadUnlockAttemptState();
+  if (checkUnlockRateLimit(attemptState).locked) {
+    return false;
+  }
+
   const verifier = new SecureStorageManager(options?.storage ?? new ChromeStorageAdapter());
   const unlocked = await verifier.unlock(password);
   verifier.lock();
-  return unlocked;
+
+  if (!unlocked) {
+    const nextState = recordUnlockFailure(attemptState);
+    await saveUnlockAttemptState(nextState);
+    return false;
+  }
+
+  await clearUnlockAttemptState();
+  return true;
 }
 
 /**
@@ -81,6 +125,8 @@ async function ensureStorageAccess(
       throw new VaultExportError('Enter your password.');
     }
 
+    const attemptState = await loadAttemptStateForPasswordCheck();
+
     // Re-auth against the vault backing this manager (not a separate global adapter).
     if (storageManager.isUnlocked) {
       storageManager.lock();
@@ -88,8 +134,13 @@ async function ensureStorageAccess(
 
     const unlocked = await storageManager.unlock(password);
     if (!unlocked) {
+      // unlock() leaves a wrong derived key in memory on failure.
+      storageManager.lock();
+      await recordFailedPasswordAttempt(attemptState);
       throw new VaultExportError('Incorrect password.');
     }
+
+    await clearUnlockAttemptState();
     return;
   }
 
