@@ -9,6 +9,42 @@ interface IdempotencyRow {
   expires_at: Date | string;
 }
 
+const PERSISTED_BODY_MARKER = '__relayerIdempotency';
+
+interface PersistedBodyEnvelope {
+  [PERSISTED_BODY_MARKER]: true;
+  body: unknown;
+  requestHash?: string;
+}
+
+function serializeBody(response: CachedResponse): string {
+  if (response.requestHash === undefined) {
+    return JSON.stringify(response.body);
+  }
+  const envelope: PersistedBodyEnvelope = {
+    [PERSISTED_BODY_MARKER]: true,
+    body: response.body,
+    requestHash: response.requestHash,
+  };
+  return JSON.stringify(envelope);
+}
+
+function deserializeBody(raw: unknown): Pick<CachedResponse, 'body' | 'requestHash'> {
+  const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  if (
+    parsed !== null &&
+    typeof parsed === 'object' &&
+    (parsed as Partial<PersistedBodyEnvelope>)[PERSISTED_BODY_MARKER] === true &&
+    'body' in parsed
+  ) {
+    const envelope = parsed as PersistedBodyEnvelope;
+    return typeof envelope.requestHash === 'string'
+      ? { body: envelope.body, requestHash: envelope.requestHash }
+      : { body: envelope.body };
+  }
+  return { body: parsed };
+}
+
 /**
  * PostgreSQL-backed persistent idempotency store with TTL support.
  *
@@ -49,11 +85,11 @@ export class PgIdempotencyStore implements IdempotencyStoreContract {
       return undefined;
     }
 
-    const body = typeof row.body === 'string' ? JSON.parse(row.body) : row.body;
+    const { body, requestHash } = deserializeBody(row.body);
     const statusCode =
       typeof row.status_code === 'string' ? parseInt(row.status_code, 10) : Number(row.status_code);
 
-    return { statusCode, body };
+    return requestHash === undefined ? { statusCode, body } : { statusCode, body, requestHash };
   }
 
   /**
@@ -61,7 +97,7 @@ export class PgIdempotencyStore implements IdempotencyStoreContract {
    */
   async set(key: string, response: CachedResponse): Promise<void> {
     const expiresAt = new Date(Date.now() + this.ttlMs);
-    const bodyJson = JSON.stringify(response.body);
+    const bodyJson = serializeBody(response);
 
     await this.pool.query(
       `INSERT INTO idempotency_keys (key, status_code, body, created_at, expires_at)

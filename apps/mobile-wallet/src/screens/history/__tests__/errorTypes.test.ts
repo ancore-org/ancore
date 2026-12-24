@@ -138,6 +138,16 @@ describe('detectErrorKind', () => {
       expect(result.kind).toBe('unknown');
       expect(result.message).toBe('Something went wrong');
     });
+
+    it.each([
+      'request took 500ms',
+      'amount 404.5 XLM',
+      '2.0.1 (build 500)',
+      'Request failed with HTTP 600',
+      'Request failed with status 404.5',
+    ])('treats "%s" as an unknown error', (message) => {
+      expect(detectErrorKind(new Error(message))).toEqual({ kind: 'unknown', message });
+    });
   });
 
   describe('error message preservation', () => {

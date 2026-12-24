@@ -10,7 +10,7 @@ import { z } from 'zod';
 /** Stellar public key: G + 55 uppercase alphanumeric chars */
 export const stellarAddressSchema = z
   .string()
-  .regex(/^G[A-Z0-9]{55}$/, 'Must be a valid Stellar address (G...)');
+  .regex(/^G[A-Z2-7]{55}$/, 'Must be a valid Stellar address (G...)');
 
 /**
  * Alias constraints:

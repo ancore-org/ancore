@@ -1,5 +1,5 @@
 import * as bip39 from 'bip39';
-import { assertEnglishMnemonic } from './mnemonic';
+import { assertEnglishMnemonic, isSupportedMnemonicWordCount } from './mnemonic';
 
 /**
  * Validates whether a mnemonic phrase has a valid BIP39 checksum
@@ -25,7 +25,7 @@ export function isValidMnemonicChecksum(phrase: string): boolean {
   }
 
   const words = trimmed.split(/\s+/);
-  if (words.length !== 12 && words.length !== 24) {
+  if (!isSupportedMnemonicWordCount(words.length)) {
     return false;
   }
 

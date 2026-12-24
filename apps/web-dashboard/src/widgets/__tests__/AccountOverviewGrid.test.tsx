@@ -80,7 +80,7 @@ describe('AccountOverviewGrid', () => {
     expect(screen.getByText('Total Balance')).toBeInTheDocument();
     expect(screen.getByText('Account Nonce')).toBeInTheDocument();
     expect(screen.getByText('Account Status')).toBeInTheDocument();
-    expect(screen.getByText('100.50 XLM')).toBeInTheDocument();
+    expect(screen.getByText('100.5 XLM')).toBeInTheDocument();
     expect(screen.getByText('42')).toBeInTheDocument();
     expect(screen.getByText('Active')).toBeInTheDocument();
   });
@@ -109,6 +109,6 @@ describe('AccountOverviewGrid', () => {
 
     expect(screen.queryByText('Widget Failed')).not.toBeInTheDocument();
     expect(screen.getByText('Total Balance')).toBeInTheDocument();
-    expect(screen.getByText('100.50 XLM')).toBeInTheDocument();
+    expect(screen.getByText('100.5 XLM')).toBeInTheDocument();
   });
 });

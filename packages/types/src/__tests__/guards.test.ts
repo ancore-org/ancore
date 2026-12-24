@@ -122,6 +122,10 @@ describe('guards', () => {
     expect(isSessionKeyPolicy(null)).toBe(false);
     expect(isSessionKeyPolicy({ expiresAt: -1, permissions: 0 })).toBe(false);
     expect(isSessionKeyPolicy({ permissions: 0 })).toBe(false);
+    expect(isSessionKeyPolicy({ expiresAt: 1, permissions: 0 })).toBe(false);
+    expect(isSessionKeyPolicy({ expiresAt: 1, permissions: 1 })).toBe(false);
+    expect(isSessionKeyPolicy({ expiresAt: Date.now() + 1000, permissions: 0 })).toBe(false);
+    expect(isSessionKeyPolicy({ expiresAt: Date.now() + 1000, permissions: 16 })).toBe(false);
   });
 
   // ── StatementRow ────────────────────────────────────────────────────────

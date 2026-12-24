@@ -124,6 +124,25 @@ describe('amountSchema', () => {
     const result = amountSchema.safeParse('abc');
     expect(result.success).toBe(false);
   });
+
+  it('accepts the maximum Stellar amount', () => {
+    expect(amountSchema.parse('922337203685.4775807')).toBe('922337203685.4775807');
+  });
+
+  it('fails for an amount above the Stellar stroop limit', () => {
+    const result = amountSchema.safeParse('922337203685.4775808');
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues[0].message).toMatch(/maximum stellar amount/i);
+    }
+  });
+
+  it.each(['99999999999999', '1e30', '9'.repeat(400)])(
+    'fails for an out-of-range amount %s',
+    (value) => {
+      expect(amountSchema.safeParse(value).success).toBe(false);
+    }
+  );
 });
 
 // ---------------------------------------------------------------------------

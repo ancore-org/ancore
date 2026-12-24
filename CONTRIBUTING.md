@@ -18,7 +18,7 @@ We are committed to providing a welcoming and inclusive environment. Please:
 
 - Be respectful and constructive
 - Focus on what is best for the community
-- Show empathy towards other community members
+- Show empathy towards other community members 
 - Accept constructive criticism gracefully
 
 ## Getting Started

@@ -28,6 +28,10 @@ pub trait CheckpointStore: Send + Sync {
 
     /// Persist (upsert) a checkpoint.
     async fn save(&self, checkpoint: &Checkpoint) -> anyhow::Result<()>;
+
+    /// Refresh the checkpoint's `updated_at` timestamp on a successful poll
+    /// without advancing `last_ledger_seq`.
+    async fn touch(&self, stream: &str) -> anyhow::Result<()>;
 }
 
 // ── Postgres implementation ───────────────────────────────────────────────────
@@ -53,9 +57,23 @@ impl CheckpointStore for PostgresCheckpointStore {
     async fn save(&self, checkpoint: &Checkpoint) -> anyhow::Result<()> {
         save(&self.pool, checkpoint).await
     }
+
+    async fn touch(&self, stream: &str) -> anyhow::Result<()> {
+        touch(&self.pool, stream).await
+    }
 }
 
 // ── Repository helpers ──────────────────────────────────────────────────────────
+
+/// Decode a persisted ledger sequence into the `u32` used by [`Checkpoint`].
+///
+/// A decode failure or an out-of-range value must fail loudly: silently
+/// falling back to 0 would replay ingestion from genesis.
+fn decode_ledger_seq(value: Result<i64, sqlx::Error>) -> anyhow::Result<u32> {
+    let raw = value.context("decode checkpoint ledger sequence")?;
+    u32::try_from(raw)
+        .with_context(|| format!("checkpoint ledger sequence {raw} is out of range for u32"))
+}
 
 /// Load the current checkpoint for `stream`, returning `None` if no checkpoint
 /// exists yet (i.e. first run).
@@ -66,9 +84,15 @@ pub async fn load(db: &PgPool, stream: &str) -> anyhow::Result<Option<Checkpoint
         .await
         .context("load checkpoint")?;
 
-    Ok(row.map(|r| Checkpoint {
+    let Some(row) = row else {
+        return Ok(None);
+    };
+
+    let last_ledger_seq = decode_ledger_seq(row.try_get::<i64, _>("last_ledger_seq"))?;
+
+    Ok(Some(Checkpoint {
         stream: stream.to_owned(),
-        last_ledger_seq: r.try_get::<i64, _>("last_ledger_seq").unwrap_or(0) as u32,
+        last_ledger_seq,
     }))
 }
 
@@ -90,12 +114,24 @@ pub async fn save(db: &PgPool, checkpoint: &Checkpoint) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Refresh `updated_at` for an existing checkpoint without changing `last_ledger_seq`.
+pub async fn touch(db: &PgPool, stream: &str) -> anyhow::Result<()> {
+    sqlx::query("UPDATE ingest_checkpoints SET updated_at = NOW() WHERE stream = $1")
+        .bind(stream)
+        .execute(db)
+        .await
+        .context("touch checkpoint")?;
+
+    Ok(())
+}
+
 // ── In-memory stub (used in unit tests) ──────────────────────────────────────
 
 /// A simple in-memory checkpoint store for unit testing without a real DB.
 #[derive(Debug, Default)]
 pub struct MemoryCheckpointStore {
-    inner: std::sync::Mutex<std::collections::HashMap<String, u32>>,
+    inner:
+        std::sync::Mutex<std::collections::HashMap<String, (u32, chrono::DateTime<chrono::Utc>)>>,
 }
 
 impl MemoryCheckpointStore {
@@ -104,7 +140,7 @@ impl MemoryCheckpointStore {
             .lock()
             .expect("memory checkpoint store lock poisoned")
             .get(stream)
-            .map(|&seq| Checkpoint {
+            .map(|&(seq, _)| Checkpoint {
                 stream: stream.to_owned(),
                 last_ledger_seq: seq,
             })
@@ -114,7 +150,42 @@ impl MemoryCheckpointStore {
         self.inner
             .lock()
             .expect("memory checkpoint store lock poisoned")
-            .insert(checkpoint.stream.clone(), checkpoint.last_ledger_seq);
+            .insert(
+                checkpoint.stream.clone(),
+                (checkpoint.last_ledger_seq, chrono::Utc::now()),
+            );
+    }
+
+    /// Refresh `updated_at` for an existing stream without changing `last_ledger_seq`.
+    pub fn touch_sync(&self, stream: &str) {
+        let mut guard = self
+            .inner
+            .lock()
+            .expect("memory checkpoint store lock poisoned");
+        if let Some(entry) = guard.get_mut(stream) {
+            entry.1 = chrono::Utc::now();
+        }
+    }
+
+    /// Return the last `updated_at` timestamp recorded for `stream`.
+    pub fn last_updated_at(&self, stream: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+        self.inner
+            .lock()
+            .expect("memory checkpoint store lock poisoned")
+            .get(stream)
+            .map(|&(_, ts)| ts)
+    }
+
+    /// Override `updated_at` for `stream` (useful in tests simulating idle periods).
+    #[cfg(test)]
+    pub fn set_updated_at(&self, stream: &str, ts: chrono::DateTime<chrono::Utc>) {
+        let mut guard = self
+            .inner
+            .lock()
+            .expect("memory checkpoint store lock poisoned");
+        if let Some(entry) = guard.get_mut(stream) {
+            entry.1 = ts;
+        }
     }
 }
 
@@ -126,6 +197,11 @@ impl CheckpointStore for MemoryCheckpointStore {
 
     async fn save(&self, checkpoint: &Checkpoint) -> anyhow::Result<()> {
         self.save_sync(checkpoint);
+        Ok(())
+    }
+
+    async fn touch(&self, stream: &str) -> anyhow::Result<()> {
+        self.touch_sync(stream);
         Ok(())
     }
 }
@@ -193,6 +269,39 @@ mod tests {
         store.save(&cp).await.unwrap();
         let loaded = store.load("main").await.unwrap().unwrap();
         assert_eq!(loaded, cp);
+    }
+
+    #[test]
+    fn decode_ledger_seq_rejects_decode_errors_instead_of_zero() {
+        let error = decode_ledger_seq(Err(sqlx::Error::ColumnNotFound("last_ledger_seq".into())))
+            .expect_err("decode error must not become ledger 0");
+
+        assert!(error
+            .to_string()
+            .contains("decode checkpoint ledger sequence"));
+    }
+
+    #[test]
+    fn decode_ledger_seq_rejects_values_above_u32_max() {
+        let value = i64::from(u32::MAX) + 1;
+        let error = decode_ledger_seq(Ok(value)).expect_err("2^32 must be rejected");
+
+        assert!(error.to_string().contains("out of range for u32"));
+    }
+
+    #[test]
+    fn decode_ledger_seq_rejects_negative_values() {
+        assert!(decode_ledger_seq(Ok(-1)).is_err());
+    }
+
+    #[test]
+    fn decode_ledger_seq_accepts_valid_range() {
+        assert_eq!(decode_ledger_seq(Ok(0)).unwrap(), 0);
+        assert_eq!(decode_ledger_seq(Ok(42)).unwrap(), 42);
+        assert_eq!(
+            decode_ledger_seq(Ok(i64::from(u32::MAX))).unwrap(),
+            u32::MAX
+        );
     }
 
     mod postgres_integration {

@@ -501,6 +501,16 @@ function detectCategoryFromCode(code: string): ErrorCategory {
   return 'UNKNOWN';
 }
 
+function hasCodeAndMessage(error: unknown): error is { code: unknown; message: unknown } {
+  return typeof error === 'object' && error !== null && 'code' in error && 'message' in error;
+}
+
+function isErrorInstance(
+  error: unknown
+): error is Error & { code?: unknown; resultCode?: unknown; resultXdr?: unknown } {
+  return error instanceof Error;
+}
+
 /**
  * Normalize arbitrary error-like values into a small, structured shape.
  * This function intentionally uses duck-typing so lower-level packages
@@ -512,26 +522,19 @@ export function normalizeError(error: unknown): NormalizedError {
   }
 
   // Accept canonical objects from lower layers: { code, message, ... }
-  if (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    'message' in (error as any)
-  ) {
-    const anyErr = error as any;
-    const code =
-      typeof anyErr.code === 'string' && anyErr.code.length > 0 ? anyErr.code : 'UNKNOWN';
+  if (hasCodeAndMessage(error)) {
+    const code = typeof error.code === 'string' && error.code.length > 0 ? error.code : 'UNKNOWN';
     return {
       code,
-      message: String(anyErr.message),
+      message: String(error.message),
       category: detectCategoryFromCode(code),
-      metadata: anyErr,
+      metadata: error,
     };
   }
 
   // If it's an AncoreSdkError (core SDK errors carry `code`)
   if (error instanceof AncoreSdkError) {
-    const code = (error as AncoreSdkError).code ?? 'UNKNOWN';
+    const code = error.code ?? 'UNKNOWN';
     return {
       code,
       message: error.message,
@@ -541,9 +544,7 @@ export function normalizeError(error: unknown): NormalizedError {
   }
 
   // Standard Error instances
-  if (error instanceof Error) {
-    const anyErr = error as any;
-
+  if (isErrorInstance(error)) {
     // If message contains an uppercase token code (e.g. ECONNREFUSED), prefer that
     const tokenMatch = error.message.match(/\b([A-Z][A-Z0-9_]{2,})\b/);
     if (tokenMatch) {
@@ -557,24 +558,24 @@ export function normalizeError(error: unknown): NormalizedError {
     }
 
     // Known code property on many lower-layer errors (account-abstraction uses `code`)
-    if (typeof anyErr.code === 'string' && anyErr.code.length > 0) {
-      const code = anyErr.code as string;
+    if (typeof error.code === 'string' && error.code.length > 0) {
+      const code = error.code;
       return {
         code,
         message: error.message,
         category: detectCategoryFromCode(code),
-        metadata: { name: anyErr.name },
+        metadata: { name: error.name },
       };
     }
 
     // Stellar Transaction / Network shapes
-    if ('resultXdr' in anyErr || 'resultCode' in anyErr) {
+    if ('resultXdr' in error || 'resultCode' in error) {
       const code = 'SUBMISSION_FAILED';
       return {
         code,
         message: error.message,
         category: 'CONTRACT',
-        metadata: { resultCode: anyErr.resultCode, resultXdr: anyErr.resultXdr },
+        metadata: { resultCode: error.resultCode, resultXdr: error.resultXdr },
       };
     }
 

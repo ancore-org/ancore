@@ -2,13 +2,24 @@ import React from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useHardwareWalletStore } from '@/stores/hardware-wallet';
 import { ShieldCheck, X } from 'lucide-react';
+import { sendMessage } from '@/messaging';
+import {
+  TransactionRiskBanner,
+  type TransactionScanState,
+} from '@/components/TransactionRiskBanner';
 import {
   sanitizeString,
+  sanitizeText,
+  stripControlCharacters,
   sanitizeOrigin,
   sanitizeContractId,
   sanitizeMethodName,
   sanitizePermissions,
 } from '@/utils/sanitize';
+
+function sanitizeDisplayText(value: unknown, maxLength: number): string {
+  return stripControlCharacters(sanitizeText(value)).slice(0, maxLength);
+}
 
 function useRequestId(propsRequestId?: string): string | null {
   const [searchParams] = useSearchParams();
@@ -30,6 +41,8 @@ export interface SignTransactionApprovalScreenProps {
   contractId?: string;
   methodName?: string;
   requestedScopes?: string[];
+  xdr?: string;
+  initialScanState?: TransactionScanState;
   /** Determines which message types to send to the background on approve/reject. */
   requestType?: 'sign-transaction' | 'sign-auth-entry' | 'request-session-key';
 }
@@ -44,14 +57,16 @@ export function SignTransactionApprovalScreen({
   contractId,
   methodName,
   requestedScopes,
+  xdr,
+  initialScanState,
   requestType = 'sign-transaction',
 }: SignTransactionApprovalScreenProps) {
   const rawRequestId = useRequestId(propRequestId);
   const requestId = rawRequestId ? sanitizeString(rawRequestId, 64) : null;
-  const safeTitle = sanitizeString(title, 80);
-  const safeSubtitle = sanitizeString(subtitle, 120);
-  const safeDescription = sanitizeString(description, 300);
-  const safeDAppName = dAppName ? sanitizeString(dAppName, 80) : undefined;
+  const safeTitle = sanitizeDisplayText(title, 80);
+  const safeSubtitle = sanitizeDisplayText(subtitle, 120);
+  const safeDescription = sanitizeDisplayText(description, 300);
+  const safeDAppName = dAppName ? sanitizeDisplayText(dAppName, 80) : undefined;
   const safeOrigin = origin ? sanitizeOrigin(origin) : undefined;
   const safeContractId = contractId ? sanitizeContractId(contractId) : undefined;
   const safeMethodName = methodName ? sanitizeMethodName(methodName) : undefined;
@@ -59,11 +74,44 @@ export function SignTransactionApprovalScreen({
   const [done, setDone] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
   const [devicePrompt, setDevicePrompt] = React.useState(false);
+  const [scanState, setScanState] = React.useState<TransactionScanState>(
+    initialScanState ?? { status: 'idle' }
+  );
+  const [riskAcknowledged, setRiskAcknowledged] = React.useState(false);
   const signerMode = useHardwareWalletStore((s) => s.signerMode);
   const ledgerPublicKey = useHardwareWalletStore((s) => s.ledgerPublicKey);
   const hardwarePreferred = signerMode === 'ledger' && Boolean(ledgerPublicKey);
 
   const approveRef = React.useRef<HTMLButtonElement>(null);
+
+  React.useEffect(() => {
+    if (initialScanState || requestType !== 'sign-transaction' || !xdr) {
+      return;
+    }
+    let active = true;
+    setScanState({ status: 'loading' });
+    setRiskAcknowledged(false);
+    sendMessage('SCAN_TRANSACTION', { xdr, origin: safeOrigin })
+      .then((result) => {
+        if (active) {
+          setScanState({ status: 'done', result });
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setScanState({ status: 'idle' });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [xdr, safeOrigin, requestType, initialScanState]);
+
+  const scanBlocksApprove =
+    scanState.status === 'loading' ||
+    (scanState.status === 'done' &&
+      (scanState.result.verdict === 'warning' || scanState.result.verdict === 'malicious') &&
+      !riskAcknowledged);
 
   // Auto-focus primary action on mount
   React.useEffect(() => {
@@ -100,7 +148,11 @@ export function SignTransactionApprovalScreen({
           ? 'REJECT_SESSION_KEY_REQUEST'
           : 'REJECT_SIGN_REQUEST';
     chrome.runtime.sendMessage(
-      { type: action === 'approve' ? approveType : rejectType, requestId },
+      {
+        type: action === 'approve' ? approveType : rejectType,
+        requestId,
+        ...(action === 'approve' && riskAcknowledged ? { overrideRisk: true } : {}),
+      },
       () => {
         setSubmitting(false);
         setDevicePrompt(false);
@@ -234,11 +286,19 @@ export function SignTransactionApprovalScreen({
           )}
         </section>
 
+        <div className="mt-4">
+          <TransactionRiskBanner
+            scanState={scanState}
+            riskAcknowledged={riskAcknowledged}
+            onAcknowledgeChange={setRiskAcknowledged}
+          />
+        </div>
+
         <div className="mt-auto space-y-3 pt-10">
           <button
             ref={approveRef}
             className="wallet-pill-btn"
-            disabled={submitting}
+            disabled={submitting || scanBlocksApprove}
             onClick={() => sendToBackground('approve')}
             type="button"
           >
