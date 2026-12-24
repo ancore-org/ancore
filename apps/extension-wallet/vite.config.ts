@@ -1,7 +1,23 @@
 import fs from 'fs';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
+
+const AI_AGENT_API_KEY_ENV = 'VITE_AI_AGENT_API_KEY';
+
+/**
+ * Vite inlines every VITE_* variable into the built bundle, so a service
+ * credential named VITE_AI_AGENT_API_KEY would be readable by anyone who
+ * installs the extension. Fail extension builds when it is configured.
+ */
+export function assertNoExtensionAiAgentKey(value: string | undefined): void {
+  if (value) {
+    throw new Error(
+      `${AI_AGENT_API_KEY_ENV} must not be set for extension builds because Vite would ` +
+        'inline the secret into the bundle. Route ai-agent requests through a backend proxy.'
+    );
+  }
+}
 
 /**
  * Fails the build if the popup HTML output contains inline scripts or
@@ -81,7 +97,12 @@ function manifestPlugin(): Plugin {
   };
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ command, mode }) => {
+  if (command === 'build') {
+    const env = loadEnv(mode, __dirname, 'VITE_');
+    assertNoExtensionAiAgentKey(env[AI_AGENT_API_KEY_ENV]);
+  }
+
   const aliases: Record<string, string> = {
     '@': path.resolve(__dirname, './src'),
     '@ancore/core-sdk': path.resolve(__dirname, '../../packages/core-sdk/src/index.ts'),

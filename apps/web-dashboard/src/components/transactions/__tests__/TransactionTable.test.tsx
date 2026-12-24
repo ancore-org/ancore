@@ -107,6 +107,39 @@ describe('TransactionTable', () => {
     ).toBeInTheDocument();
   });
 
+  it('renders XLM amounts at ledger precision instead of rounding to cents', () => {
+    const precisionRows: Transaction[] = [
+      {
+        id: 'tx-precision',
+        occurredAt: daysAgo(1),
+        type: 'payment',
+        status: 'completed',
+        amount: 0.004,
+        counterparty: 'Dust Wallet',
+        memo: 'Small amount',
+      },
+      {
+        id: 'tx-large',
+        occurredAt: daysAgo(1),
+        type: 'payment',
+        status: 'completed',
+        amount: 1234.5678901,
+        counterparty: 'Treasury',
+        memo: 'Large amount',
+      },
+    ];
+
+    render(
+      <BrowserRouter>
+        <TransactionTable transactions={precisionRows} />
+      </BrowserRouter>
+    );
+
+    const table = screen.getByRole('table');
+    expect(within(table).getByText('0.004 XLM')).toBeInTheDocument();
+    expect(within(table).getByText('1,234.5678901 XLM')).toBeInTheDocument();
+  });
+
   it('renders only the rows that match the active filters', async () => {
     render(
       <BrowserRouter>

@@ -9,8 +9,30 @@ function daysInUTCMonth(year: number, month: number): number {
 }
 
 /**
- * Advance `date` by one calendar month, clamping the day-of-month to the
- * target month's last valid day.
+ * Resolve the anchor day-of-month for monthly recurrences.
+ *
+ * A number is accepted as an explicit day-of-month (1-31). A Date uses its
+ * UTC day-of-month so callers can pass the transfer's start time. Without an
+ * anchor the day comes from `from`.
+ */
+function resolveAnchorDay(from: Date, anchor?: Date | number): number {
+  if (
+    typeof anchor === 'number' &&
+    Number.isInteger(anchor) &&
+    anchor >= 1 &&
+    anchor <= 31
+  ) {
+    return anchor;
+  }
+  if (anchor instanceof Date && !Number.isNaN(anchor.getTime())) {
+    return anchor.getUTCDate();
+  }
+  return from.getUTCDate();
+}
+
+/**
+ * Advance `date` by one calendar month, clamping the anchor day-of-month to
+ * the target month's last valid day.
  *
  * `Date#setUTCMonth` overflows into a later month when the current
  * day-of-month doesn't exist in the target month — e.g. Jan 31 plus one
@@ -18,9 +40,12 @@ function daysInUTCMonth(year: number, month: number): number {
  * a leap year). Clamping the day beforehand keeps the recurrence anchored
  * to the intended month.
  */
-function addOneUTCMonthClamped(date: Date): Date {
+function addOneUTCMonthClamped(
+  date: Date,
+  anchorDay: number = date.getUTCDate()
+): Date {
   const next = new Date(date);
-  const originalDay = next.getUTCDate();
+  const originalDay = anchorDay;
   const targetYear = next.getUTCFullYear();
   const targetMonth = next.getUTCMonth() + 1;
   const targetMonthLastDay = daysInUTCMonth(targetYear, targetMonth);
@@ -39,7 +64,8 @@ function addOneUTCMonthClamped(date: Date): Date {
 export function computeNextRunAt(
   from: Date,
   frequency: ScheduleFrequency,
-  endAt?: Date
+  endAt?: Date,
+  anchor?: Date | number
 ): Date | null {
   if (frequency === 'once') {
     return null;
@@ -57,7 +83,7 @@ export function computeNextRunAt(
       next.setUTCDate(next.getUTCDate() + 7);
       break;
     case 'monthly':
-      next = addOneUTCMonthClamped(from);
+      next = addOneUTCMonthClamped(from, resolveAnchorDay(from, anchor));
       break;
     default:
       return null;

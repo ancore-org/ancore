@@ -6,7 +6,8 @@ import { Settings, Rows } from 'lucide-react';
 import { QuickActionBar } from './QuickActionBar';
 import { MobileNav } from './MobileNav';
 import { AccountSelector } from './AccountSelector';
-import { useAccountState } from '../hooks/useAccountState';
+import { useActiveAddress } from '../hooks/useActiveAddress';
+import { env, getStellarNetworkLabel } from '../lib/env';
 
 const NAV_LINKS = [
   { to: '/', label: 'Dashboard', end: true },
@@ -30,7 +31,9 @@ const DensityToggle: React.FC = () => {
 };
 
 export const Layout: React.FC = () => {
-  const { accounts, currentAccount, setCurrentAccount, loading } = useAccountState();
+  const {
+    accountState: { accounts, currentAccount, setCurrentAccount, loading },
+  } = useActiveAddress();
 
   return (
     <div className="dashboard-shell">
@@ -69,7 +72,7 @@ export const Layout: React.FC = () => {
           )}
           <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <span className="h-1.5 w-1.5 rounded-full bg-success" />
-            Testnet
+            {getStellarNetworkLabel(env.VITE_STELLAR_NETWORK)}
           </span>
           <DensityToggle />
           <Settings className="h-4 w-4 text-muted-foreground" />
