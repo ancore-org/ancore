@@ -129,23 +129,15 @@ export async function loadUnlockAttemptState(): Promise<UnlockAttemptState> {
       parsed.failedAttempts < 0 ||
       (parsed.lockedUntil !== null &&
         parsed.lockedUntil !== undefined &&
-        (typeof parsed.lockedUntil !== 'number' ||
-          !Number.isFinite(parsed.lockedUntil)))
+        (typeof parsed.lockedUntil !== 'number' || !Number.isFinite(parsed.lockedUntil)))
     ) {
       return { ...DEFAULT_UNLOCK_ATTEMPT_STATE };
     }
 
-    const state: UnlockAttemptState = {
+    return {
       failedAttempts: parsed.failedAttempts,
       lockedUntil: parsed.lockedUntil ?? null,
     };
-
-    const limit = checkUnlockRateLimit(state);
-    if (!limit.locked && state.lockedUntil !== null) {
-      return resetUnlockAttempts();
-    }
-
-    return state;
   } catch {
     return { ...DEFAULT_UNLOCK_ATTEMPT_STATE };
   }

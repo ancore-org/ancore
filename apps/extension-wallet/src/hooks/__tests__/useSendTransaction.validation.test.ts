@@ -28,6 +28,21 @@ describe('useSendTransaction validation', () => {
 
   it('rejects overspending and accepts safe amount', () => {
     expect(validateAmount('15', 10)).toBe('Insufficient balance');
-    expect(validateAmount('9.5', 10)).toBeUndefined();
+    expect(validateAmount('8.5', 10)).toBeUndefined();
+  });
+
+  it('rejects typed XLM amounts that leave less than the fee plus base reserve', () => {
+    expect(validateAmount('10', 10)).toBe('Amount leaves less than the minimum reserve');
+    // Balance minus fee (9.99999) still leaves less than the 1 XLM base reserve.
+    expect(validateAmount('9.99999', 10)).toBe('Amount leaves less than the minimum reserve');
+    // Balance minus reserve (9) leaves less than the fee plus base reserve.
+    expect(validateAmount('9', 10)).toBe('Amount leaves less than the minimum reserve');
+    // computeMaxSendable(10 - 0.00001 fee - 1 reserve) passes.
+    expect(validateAmount('8.99999', 10)).toBeUndefined();
+  });
+
+  it('leaves non-XLM asset validation unchanged', () => {
+    expect(validateAmount('10', 10, 7, { asset: 'USDC' })).toBeUndefined();
+    expect(validateAmount('10.5', 10, 7, { asset: 'USDC' })).toBe('Insufficient balance');
   });
 });
