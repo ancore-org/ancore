@@ -21,6 +21,11 @@ import {
   type SignXdrRequest,
 } from '../components/SignXdrApprovalSheet';
 import {
+  SignMessageApprovalSheet,
+  parseSignMessageRequest,
+  type SignMessageRequest,
+} from '../components/SignMessageApprovalSheet';
+import {
   createStellarRpcHandlers,
   handleStellarRpcRequest,
   type StellarRpcHandlers,
@@ -106,8 +111,13 @@ export const WalletKitProvider: React.FC<WalletKitProviderProps> = ({
   const [pendingSignAuthEntry, setPendingSignAuthEntry] = useState<SignAuthEntryRequest | null>(
     null
   );
+<<<<<<< HEAD
+  const [pendingSignXdr, setPendingSignXdr] = useState<SignXdrRequest | null>(null);
+  const [pendingSignMessage, setPendingSignMessage] = useState<SignMessageRequest | null>(null);
+=======
   const [pendingSignXdrQueue, setPendingSignXdrQueue] = useState<SignXdrRequest[]>([]);
   const pendingSignXdr = pendingSignXdrQueue[0] ?? null;
+>>>>>>> origin/main
   const [signXdrStatus, setSignXdrStatus] = useState<'pending' | 'success'>('pending');
   const [parsedAuthEntry, setParsedAuthEntry] = useState<ParsedAuthEntry | null>(null);
   const [devMockSessions, setDevMockSessions] = useState<Record<string, SessionTypes.Struct>>({});
@@ -342,6 +352,30 @@ export const WalletKitProvider: React.FC<WalletKitProviderProps> = ({
         } catch (error) {
           if (!walletKit) return;
           const message = error instanceof Error ? error.message : 'Invalid sign XDR request';
+          await respondSessionRequest({
+            topic: event.topic,
+            response: {
+              id: event.id,
+              jsonrpc: '2.0',
+              error: { code: 4001, message },
+            },
+          }).catch(() => undefined);
+        }
+        return;
+      }
+
+      if (method === 'stellar_signMessage') {
+        try {
+          const request = parseSignMessageRequest({
+            id: event.id,
+            topic: event.topic,
+            params,
+            session: event.session ?? getAllSessions()[event.topic],
+          });
+          setPendingSignMessage(request);
+        } catch (error) {
+          if (!walletKit) return;
+          const message = error instanceof Error ? error.message : 'Invalid sign message request';
           await respondSessionRequest({
             topic: event.topic,
             response: {
@@ -659,6 +693,71 @@ export const WalletKitProvider: React.FC<WalletKitProviderProps> = ({
     setSignXdrStatus('pending');
   };
 
+  const handleSignMessageApprove = async () => {
+    if (!pendingSignMessage || !walletKit) return;
+
+    const session = getAllSessions()[pendingSignMessage.topic];
+    if (!session) {
+      await respondSessionRequest({
+        topic: pendingSignMessage.topic,
+        response: {
+          id: pendingSignMessage.id,
+          jsonrpc: '2.0',
+          error: { code: 4100, message: 'Session not found' },
+        },
+      });
+      setPendingSignMessage(null);
+      return;
+    }
+
+    try {
+      const result = await handleStellarRpcRequest(
+        'stellar_signMessage',
+        pendingSignMessage.params,
+        session,
+        handlers
+      );
+
+      await respondSessionRequest({
+        topic: pendingSignMessage.topic,
+        response: {
+          id: pendingSignMessage.id,
+          jsonrpc: '2.0',
+          result,
+        },
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Signing failed';
+      await respondSessionRequest({
+        topic: pendingSignMessage.topic,
+        response: {
+          id: pendingSignMessage.id,
+          jsonrpc: '2.0',
+          error: { code: 4001, message },
+        },
+      });
+    } finally {
+      setPendingSignMessage(null);
+    }
+  };
+
+  const handleSignMessageReject = async () => {
+    if (!pendingSignMessage || !walletKit) return;
+
+    try {
+      await respondSessionRequest({
+        topic: pendingSignMessage.topic,
+        response: {
+          id: pendingSignMessage.id,
+          jsonrpc: '2.0',
+          error: { code: 4001, message: 'User rejected the request' },
+        },
+      });
+    } finally {
+      setPendingSignMessage(null);
+    }
+  };
+
   const value: WalletConnectContextType = {
     walletKit,
     sessions,
@@ -696,6 +795,13 @@ export const WalletKitProvider: React.FC<WalletKitProviderProps> = ({
           status={signXdrStatus}
           onApprove={handleSignXdrApprove}
           onReject={handleSignXdrReject}
+        />
+      )}
+      {pendingSignMessage && (
+        <SignMessageApprovalSheet
+          request={pendingSignMessage}
+          onApprove={handleSignMessageApprove}
+          onReject={handleSignMessageReject}
         />
       )}
     </WalletConnectContext.Provider>

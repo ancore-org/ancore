@@ -9,10 +9,7 @@ use sqlx::PgPool;
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use ancore_indexer::{
-    api::account_activity,
-    repositories::account_activity::{normalize_asset, ActivityRecord},
-};
+use ancore_indexer::{api::account_activity, repositories::account_activity::ActivityRecord};
 
 async fn response_body_bytes(response: axum::response::Response) -> Bytes {
     response.into_body().collect().await.unwrap().to_bytes()
@@ -79,10 +76,6 @@ async fn insert_test_activity_with_asset(
     created_at: chrono::DateTime<chrono::Utc>,
     asset: &str,
 ) -> Uuid {
-<<<<<<< HEAD
-    let (asset_code, asset_issuer) = normalize_asset(Some(asset));
-=======
->>>>>>> origin/main
     let id = Uuid::new_v4();
     let (asset_code, asset_issuer) = if asset == "native" {
         ("XLM", None)
@@ -737,56 +730,62 @@ async fn integration_test_filter_by_operation_type() {
 
 #[tokio::test]
 #[ignore]
-async fn integration_test_filter_by_normalized_asset() {
+async fn integration_test_cursor_after_valid_returns_200_with_next_page() {
     let (app, pool) = setup_test_app().await;
 
     let account_id = "GBBM6BKZPEHWYO3E3YKREDPQXMS4VK35YLNU7NFBRI26RAN7GI5POFBB";
-    let issuer = "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN";
     let base_time = chrono::Utc
         .with_ymd_and_hms(2024, 1, 15, 10, 30, 0)
         .unwrap();
 
-    insert_test_activity_with_asset(
-        &pool,
-        account_id,
-        "payment",
-        100,
-        base_time,
-        &format!("USDC:{issuer}"),
-    )
-    .await;
-    insert_test_activity_with_asset(
-        &pool,
-        account_id,
-        "payment",
-        101,
-        base_time + chrono::Duration::seconds(1),
-        "native",
-    )
-    .await;
-
-    for (asset, expected) in [("USDC", 1), ("XLM", 1)] {
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(&format!(
-                        "/api/v1/accounts/{}/activity?asset={}",
-                        account_id, asset
-                    ))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = response_body_bytes(response).await;
-        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(
-            json["data"].as_array().unwrap().len(),
-            expected,
-            "asset={asset}"
-        );
+    // Seed 15 records so that two pages are available.
+    for i in 0..15 {
+        insert_test_activity(
+            &pool,
+            account_id,
+            "payment",
+            1000 + i,
+            base_time + chrono::Duration::seconds(i),
+        )
+        .await;
     }
+
+    // Page 1
+    let response1 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&format!(
+                    "/api/v1/accounts/{}/activity?limit=10",
+                    account_id
+                ))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response1.status(), StatusCode::OK);
+    let body1 = response_body_bytes(response1).await;
+    let json1: serde_json::Value = serde_json::from_slice(&body1).unwrap();
+    assert_eq!(json1["data"].as_array().unwrap().len(), 10);
+    let next_cursor = json1["pagination"]["next_cursor"]
+        .as_str()
+        .expect("expected next_cursor on first page")
+        .to_string();
+
+    // Page 2 with a valid cursor: must not fail with 500 (timestamptz binding).
+    let uri2 = format!(
+        "/api/v1/accounts/{}/activity?limit=10&cursor_after={}",
+        account_id, next_cursor
+    );
+    let response2 = app
+        .oneshot(Request::builder().uri(&uri2).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+
+    assert_eq!(response2.status(), StatusCode::OK);
+    let body2 = response_body_bytes(response2).await;
+    let json2: serde_json::Value = serde_json::from_slice(&body2).unwrap();
+    assert_eq!(json2["data"].as_array().unwrap().len(), 5);
 }

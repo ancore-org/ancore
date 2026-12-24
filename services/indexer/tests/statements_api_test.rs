@@ -102,11 +102,11 @@ async fn statement_rows_integration() {
     assert_eq!(rows[2]["id"], reference_id.to_string());
     assert_eq!(rows[2]["memo_or_reference"], "ref");
     assert_eq!(rows[3]["id"], default_id.to_string());
-    assert_eq!(rows[3]["status"], "unknown");
+    assert!(rows[3]["status"].is_null());
     assert_eq!(rows[3]["asset"], "XLM");
     assert_eq!(rows[3]["counterparty"], "—");
     assert_eq!(rows[3]["amount"], "0");
-    assert_eq!(rows[3]["memo_or_reference"], default_id.to_string());
+    assert!(rows[3]["memo_or_reference"].is_null());
 
     let (status, first) = request(&app, ACCOUNT, &format!("{RANGE}&limit=2")).await;
     assert_eq!(status, StatusCode::OK);

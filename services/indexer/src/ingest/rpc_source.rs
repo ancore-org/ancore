@@ -41,6 +41,9 @@ pub struct RpcEventSource {
     client: Client,
     config: RpcSourceConfig,
     latest_ledger: Option<u32>,
+    /// Paging token of the last event in a full page. The next call continues
+    /// from it, so a ledger split across pages is not lost (#1954).
+    resume_cursor: Option<String>,
 }
 
 impl RpcEventSource {
@@ -53,6 +56,7 @@ impl RpcEventSource {
             client,
             config,
             latest_ledger: None,
+            resume_cursor: None,
         }
     }
 
@@ -64,6 +68,7 @@ impl RpcEventSource {
             client,
             config,
             latest_ledger: None,
+            resume_cursor: None,
         }
     }
 }
@@ -80,15 +85,43 @@ impl EventSource for RpcEventSource {
     /// re-polls on the next tick, which is the right behavior here too:
     /// `startLedger` may be ahead of the chain tip (nothing to return yet)
     /// without that being an error.
+    ///
+    /// When the previous call returned a full page, the next call continues
+    /// from that page's last paging token and ignores `after_ledger`. The
+    /// caller may only have checkpointed up to a ledger that is still partly
+    /// unread (#1954).
     async fn fetch(&mut self, after_ledger: u32, limit: usize) -> anyhow::Result<Vec<RawEvent>> {
-        let start_ledger = after_ledger.saturating_add(1);
-        let response = self
-            .call_get_events(start_ledger, limit)
-            .await
-            .context("getEvents RPC call")?;
+        let pending = self.resume_cursor.take();
+        let response = match &pending {
+            Some(cursor) => self.call_get_events(None, Some(cursor), limit).await,
+            None => {
+                let start_ledger = after_ledger.saturating_add(1);
+                self.call_get_events(Some(start_ledger), None, limit).await
+            }
+        };
+        let response = match response {
+            Ok(response) => response,
+            Err(err) => {
+                // Keep the position so a retry continues from the same page.
+                self.resume_cursor = pending;
+                return Err(err.context("getEvents RPC call"));
+            }
+        };
         self.latest_ledger = response
             .latest_ledger
             .and_then(|ledger| u32::try_from(ledger).ok());
+
+        // A short page means the stream is caught up. A full page may be followed
+        // by more events from the same ledger.
+        self.resume_cursor = if response.events.len() >= limit {
+            response
+                .events
+                .last()
+                .map(|event| event.paging_token.clone())
+                .filter(|token| !token.is_empty())
+        } else {
+            None
+        };
 
         let mut out = Vec::with_capacity(response.events.len());
         for event in response.events {
@@ -113,9 +146,11 @@ impl EventSource for RpcEventSource {
 }
 
 impl RpcEventSource {
+    /// `getEvents` takes either `startLedger` or a pagination `cursor`, not both.
     async fn call_get_events(
         &self,
-        start_ledger: u32,
+        start_ledger: Option<u32>,
+        cursor: Option<&str>,
         limit: usize,
     ) -> anyhow::Result<GetEventsResult> {
         let mut filter = json!({ "type": "contract" });
@@ -123,15 +158,20 @@ impl RpcEventSource {
             filter["contractIds"] = json!(self.config.contract_ids);
         }
 
+        let mut params = json!({
+            "filters": [filter],
+            "pagination": { "limit": limit },
+        });
+        match cursor {
+            Some(cursor) => params["pagination"]["cursor"] = json!(cursor),
+            None => params["startLedger"] = json!(start_ledger),
+        }
+
         let request_body = JsonRpcRequest {
             jsonrpc: "2.0",
             id: 1,
             method: "getEvents",
-            params: json!({
-                "startLedger": start_ledger,
-                "filters": [filter],
-                "pagination": { "limit": limit },
-            }),
+            params,
         };
 
         let response = self
@@ -207,6 +247,13 @@ struct RpcEvent {
     contract_id: String,
     #[serde(rename = "txHash")]
     tx_hash: String,
+    /// Unique RPC event id, e.g. `0000000123-0000000001`. Distinguishes events
+    /// of the same type in one transaction (#1955).
+    #[serde(default)]
+    id: String,
+    /// Cursor that resumes the stream just after this event (#1954).
+    #[serde(rename = "pagingToken", default)]
+    paging_token: String,
     topic: Vec<String>,
     /// Present on value-carrying events; absent on some diagnostic events.
     /// Kept as-is (base64 XDR) — decoding happens in `normalise()`, not here.
@@ -249,6 +296,7 @@ fn convert_event(event: RpcEvent) -> anyhow::Result<RawEvent> {
         contract_id: event.contract_id,
         topics: event.topic,
         data: event.value,
+        event_id: event.id,
     })
 }
 
@@ -257,7 +305,7 @@ fn convert_event(event: RpcEvent) -> anyhow::Result<RawEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wiremock::matchers::{method, path};
+    use wiremock::matchers::{body_partial_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     fn make_source(config: RpcSourceConfig) -> RpcEventSource {
@@ -519,5 +567,103 @@ mod tests {
 
         let events = source.fetch(99, 50).await.unwrap();
         assert_eq!(events[0].ledger_seq, 105);
+    }
+
+    /// One ledger (500) with 150 events, read with batch size 100 (#1954).
+    fn paged_ledger_event(index: u32) -> serde_json::Value {
+        let token = format!("0000000500-{index:010}");
+        json!({
+            "type": "contract",
+            "ledger": 500,
+            "ledgerClosedAt": "2024-06-01T12:00:00Z",
+            "contractId": "CTEST0000000000000000000000000000000000000000000000000",
+            "id": token,
+            "pagingToken": token,
+            "topic": ["transfer"],
+            "value": "AAAAAA==",
+            "inSuccessfulContractCall": true,
+            "txHash": format!("{:0>64}", index),
+        })
+    }
+
+    #[tokio::test]
+    async fn fetch_resumes_a_ledger_split_across_pages() {
+        let server = MockServer::start().await;
+        let first_page: Vec<_> = (0..100).map(paged_ledger_event).collect();
+        let second_page: Vec<_> = (100..150).map(paged_ledger_event).collect();
+
+        // First call starts at the ledger after the checkpoint and fills the page.
+        Mock::given(method("POST"))
+            .and(path("/"))
+            .and(body_partial_json(
+                json!({ "params": { "startLedger": 500 } }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": { "events": first_page, "latestLedger": 500 }
+            })))
+            .mount(&server)
+            .await;
+
+        // Second call resumes after the last event of the full page.
+        Mock::given(method("POST"))
+            .and(path("/"))
+            .and(body_partial_json(json!({
+                "params": { "pagination": { "cursor": "0000000500-0000000099" } }
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": { "events": second_page, "latestLedger": 500 }
+            })))
+            .mount(&server)
+            .await;
+
+        let mut source = make_source(RpcSourceConfig {
+            rpc_url: server.uri(),
+            contract_ids: vec![],
+        });
+
+        let first = source.fetch(499, 100).await.unwrap();
+        assert_eq!(first.len(), 100);
+        assert_eq!(
+            source.resume_cursor.as_deref(),
+            Some("0000000500-0000000099")
+        );
+
+        // The caller checkpoints at most 499 for a full batch, but the source must
+        // still continue inside ledger 500 rather than restart at 500.
+        let second = source.fetch(499, 100).await.unwrap();
+        assert_eq!(second.len(), 50);
+        assert!(second.iter().all(|e| e.ledger_seq == 500));
+        assert!(
+            source.resume_cursor.is_none(),
+            "a short page ends the ledger walk"
+        );
+
+        let requests = server.received_requests().await.unwrap();
+        let second_body: serde_json::Value = serde_json::from_slice(&requests[1].body).unwrap();
+        assert!(second_body["params"].get("startLedger").is_none());
+    }
+
+    #[tokio::test]
+    async fn event_id_is_carried_into_the_raw_event() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": { "events": [paged_ledger_event(7)], "latestLedger": 500 }
+            })))
+            .mount(&server)
+            .await;
+        let mut source = make_source(RpcSourceConfig {
+            rpc_url: server.uri(),
+            contract_ids: vec![],
+        });
+        let events = source.fetch(499, 100).await.unwrap();
+        assert_eq!(events[0].event_id, "0000000500-0000000007");
     }
 }
