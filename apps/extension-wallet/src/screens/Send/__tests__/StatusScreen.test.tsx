@@ -80,4 +80,34 @@ describe('StatusScreen & SuccessScreen (CopyButton integration)', () => {
     expect(writeTextMock).toHaveBeenCalledWith('tx-hash-success-12345');
     expect(screen.getByTestId('copy-tooltip')).toBeInTheDocument();
   });
+
+  it('links a mainnet transaction to the public explorer', () => {
+    const txId = 'f0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    render(<StatusScreen txId={txId} status="confirmed" network="mainnet" />);
+
+    expect(screen.getByRole('link', { name: /view details/i })).toHaveAttribute(
+      'href',
+      `https://stellar.expert/explorer/public/tx/${txId}`
+    );
+  });
+
+  it('links a testnet transaction to the testnet explorer', () => {
+    const txId = 'tx-hash-testnet-123';
+    render(<StatusScreen txId={txId} status="confirmed" network="testnet" />);
+
+    expect(screen.getByRole('link', { name: /view details/i })).toHaveAttribute(
+      'href',
+      `https://stellar.expert/explorer/testnet/tx/${txId}`
+    );
+  });
+
+  it('defaults to the testnet explorer when no network is provided', () => {
+    const txId = 'tx-hash-default-123';
+    render(<StatusScreen txId={txId} status="confirmed" />);
+
+    expect(screen.getByRole('link', { name: /view details/i })).toHaveAttribute(
+      'href',
+      `https://stellar.expert/explorer/testnet/tx/${txId}`
+    );
+  });
 });

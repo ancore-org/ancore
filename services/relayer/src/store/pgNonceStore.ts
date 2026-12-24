@@ -41,25 +41,69 @@ export class PgNonceStore {
   }
 
   /**
-   * Records the nonce as seen for the given session key.
+   * Atomically reserves a nonce for the given session key.
+   * Throws an error if the nonce is already reserved.
    */
-  async track(key: string, nonce: number): Promise<void> {
+  async reserve(key: string, nonce: number): Promise<void> {
     try {
       const query = `
         INSERT INTO used_nonces (account, nonce)
         VALUES ($1, $2)
         ON CONFLICT (account, nonce) DO NOTHING
+        RETURNING account
       `;
+      const result = await this.pool.query(query, [key, nonce]);
+      if (!result.rowCount || result.rowCount === 0) {
+        nonceOperations.increment('replay');
+        rootLogger.warn(
+          { key: redactSessionKey(key), nonce, status: 'replay', outcome: 'validation_failed' },
+          'Nonce replay detected'
+        );
+        throw new Error('Nonce already used');
+      }
+      nonceOperations.increment('valid');
+      rootLogger.debug(
+        { key: redactSessionKey(key), nonce, status: 'valid', outcome: 'success' },
+        'Nonce reserved'
+      );
+    } catch (err: unknown) {
+      if (err instanceof Error && err.message === 'Nonce already used') {
+        throw err;
+      }
+      nonceOperations.increment('error');
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      rootLogger.error(
+        { key: redactSessionKey(key), nonce, outcome: 'error', error: errorMessage },
+        'PgNonceStore reserve query failed'
+      );
+      throw err;
+    }
+  }
+
+  /**
+   * Releases a previously reserved nonce when validation fails.
+   */
+  async release(key: string, nonce: number): Promise<void> {
+    try {
+      const query = 'DELETE FROM used_nonces WHERE account = $1 AND nonce = $2';
       await this.pool.query(query, [key, nonce]);
     } catch (err: unknown) {
       nonceOperations.increment('error');
       const errorMessage = err instanceof Error ? err.message : String(err);
       rootLogger.error(
         { key: redactSessionKey(key), nonce, outcome: 'error', error: errorMessage },
-        'PgNonceStore track query failed'
+        'PgNonceStore release query failed'
       );
       throw err;
     }
+  }
+
+  /**
+   * Records the nonce as seen for the given session key.
+   * Throws an error if the nonce is already reserved.
+   */
+  async track(key: string, nonce: number): Promise<void> {
+    return this.reserve(key, nonce);
   }
 
   /**

@@ -531,3 +531,52 @@ describe('SuccessScreen', () => {
     expect(screen.getByText('View on Stellar Expert')).toBeInTheDocument();
   });
 });
+
+describe('Onboarding network selection', () => {
+  it('renders mainnet deploy copy and explorer link', () => {
+    const txHash = 'abc123def456';
+    const { unmount } = render(
+      <DeployScreen
+        status="success"
+        txHash={txHash}
+        network="mainnet"
+        onComplete={vi.fn()}
+        onRetry={vi.fn()}
+        onBack={vi.fn()}
+      />
+    );
+
+    expect(screen.getByRole('link')).toHaveAttribute(
+      'href',
+      `https://stellar.expert/explorer/public/tx/${txHash}`
+    );
+    expect(screen.getByText(/Stellar mainnet/)).toBeInTheDocument();
+
+    unmount();
+    render(
+      <DeployScreen network="mainnet" onComplete={vi.fn()} onRetry={vi.fn()} onBack={vi.fn()} />
+    );
+    expect(screen.getByText('Deploy to Mainnet')).toBeInTheDocument();
+  });
+
+  it('opens the mainnet account explorer from the success screen', () => {
+    const publicKey = 'GABC123DEF456GHI789JKL012MNO345PQR678STU901VWX234YZ';
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    render(
+      <NotificationProvider>
+        <SuccessScreen publicKey={publicKey} network="mainnet" onComplete={vi.fn()} />
+      </NotificationProvider>
+    );
+
+    fireEvent.click(screen.getByText('View on Stellar Expert'));
+
+    expect(openSpy).toHaveBeenCalledWith(
+      `https://stellar.expert/explorer/public/account/${publicKey}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
+    expect(screen.getByText('Stellar Mainnet')).toBeInTheDocument();
+    expect(screen.getByText('Mainnet activated')).toBeInTheDocument();
+    openSpy.mockRestore();
+  });
+});

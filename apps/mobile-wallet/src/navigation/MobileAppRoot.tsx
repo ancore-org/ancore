@@ -22,6 +22,7 @@ import {
   unlockSharedStorageManager,
 } from '../security/storage-manager';
 import { getSigningKeypair } from '../security/signing-key';
+import { migrateOnboardedWalletKeyMaterial } from '../onboarding/persist-wallet';
 import { createSecureStoreAdapter } from '../storage/secure-store-factory';
 import { UnlockScreen } from '../screens/unlock/UnlockScreen';
 import { ForceUpdateScreen } from '../screens/gate/ForceUpdateScreen';
@@ -64,6 +65,7 @@ export function MobileAppRoot({ env = DEFAULT_ENV }: { env?: Record<string, stri
   const [phase, setPhase] = useState<AppPhase>('loading');
   const [mainRoute, setMainRoute] = useState<MainRoute>('account');
   const [activeAccount, setActiveAccount] = useState<string | undefined>();
+  const [signingKeyError, setSigningKeyError] = useState<string | null>(null);
   const [isCompromised, setIsCompromised] = useState(false);
   const [warningBypassed, setWarningBypassed] = useState(false);
   const bootstrap = useMemo(() => bootstrapMobileWallet(resolveMobileWalletEnv(env)), [env]);
@@ -91,15 +93,26 @@ export function MobileAppRoot({ env = DEFAULT_ENV }: { env?: Record<string, stri
   useEffect(() => {
     if (phase !== 'main') {
       setActiveAccount(undefined);
+      setSigningKeyError(null);
       return;
     }
+    let cancelled = false;
     void getSigningKeypair()
       .then((keypair) => {
+        if (cancelled) return;
         setActiveAccount(buildStellarAccountId(activeChain, keypair.publicKey()));
+        setSigningKeyError(null);
       })
       .catch(() => {
+        if (cancelled) return;
         setActiveAccount(undefined);
+        setSigningKeyError(
+          'Unable to load the wallet signing key. Lock and unlock your wallet again.'
+        );
       });
+    return () => {
+      cancelled = true;
+    };
   }, [phase, activeChain]);
   const passwordService = useMemo<IPasswordAuthService>(
     () => ({
@@ -107,7 +120,17 @@ export function MobileAppRoot({ env = DEFAULT_ENV }: { env?: Record<string, stri
       // also runs the legacy-vault migration, which is the only thing that
       // gives an upgrading user access to accounts saved before the vault
       // unification (#1338).
-      authenticate: async (password: string) => unlockSharedStorageManager(password),
+      authenticate: async (password: string) => {
+        const unlocked = await unlockSharedStorageManager(password);
+        if (!unlocked) return false;
+
+        try {
+          await migrateOnboardedWalletKeyMaterial(password);
+        } catch (error) {
+          console.warn('Failed to migrate wallet signing key material:', error);
+        }
+        return true;
+      },
     }),
     []
   );
@@ -168,6 +191,7 @@ export function MobileAppRoot({ env = DEFAULT_ENV }: { env?: Record<string, stri
       activeChain={activeChain}
       activeAccount={activeAccount}
     >
+      {signingKeyError ? <p role="alert">{signingKeyError}</p> : null}
       <MobileWalletShell
         appName={bootstrap.environment.appName}
         activeRoute={mainRoute === 'settings' ? 'settings' : 'account'}
@@ -178,6 +202,7 @@ export function MobileAppRoot({ env = DEFAULT_ENV }: { env?: Record<string, stri
         ]}
         onNavigate={(route) => setMainRoute(route === 'settings' ? 'settings' : 'account')}
       >
+        {signingError ? <p role="alert">Signing key unavailable: {signingError}</p> : null}
         {mainRoute === 'settings' ? (
           <SettingsPanel onLock={handleLock} />
         ) : (

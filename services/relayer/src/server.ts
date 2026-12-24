@@ -1,7 +1,3 @@
-// Tracing must be imported first to register the OpenTelemetry SDK before
-// any other module creates spans or instruments HTTP traffic.
-import './tracing';
-
 import express, { Express } from 'express';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
@@ -11,6 +7,7 @@ import { TransferPolicySchema } from '@ancore/types';
 import { loadEnvOrExit } from './config/env';
 import { runMigrations } from './migrations';
 import { installShutdownHandlers } from './shutdown';
+import { initTracing } from './tracing';
 
 import { RelayService } from './services/relayService';
 import { createStellarSubmitterFromEnv } from './services/stellarSubmitter';
@@ -302,6 +299,9 @@ if (require.main === module) {
   // Validate the whole environment before doing anything else, so a bad config
   // is a clear boot-time failure rather than a runtime surprise.
   void (async () => {
+    // Start telemetry before the app is created so the first requests and
+    // scheduler ticks are traced. The closer flushes after the drain below.
+    const flushTracing = initTracing();
     const env = loadEnvOrExit();
     const pool = env.DATABASE_URL ? createDatabasePool(env.DATABASE_URL) : undefined;
     if (pool) await runMigrations(pool);
@@ -334,7 +334,7 @@ if (require.main === module) {
       // queue worker have settled (#1470). `Pool#end()` rejects new queries
       // the moment it is called, so closing it during the drain phase would
       // fail the in-flight submissions shutdown is meant to finish.
-      closers: pool ? [() => pool.end()] : [],
+      closers: [...(pool ? [() => pool.end()] : []), flushTracing],
     });
   })().catch((error) => {
     console.error('Relayer startup failed', error);
