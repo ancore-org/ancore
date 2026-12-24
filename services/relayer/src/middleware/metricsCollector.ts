@@ -9,10 +9,21 @@ import {
 import type { LoggedRequest } from './requestLogger';
 
 const RELAY_PATH_PREFIX = '/relay/';
+const HTTP_METHOD_LABELS = new Set([
+  'CONNECT',
+  'DELETE',
+  'GET',
+  'HEAD',
+  'OPTIONS',
+  'PATCH',
+  'POST',
+  'PUT',
+  'TRACE',
+]);
 const RELAY_ROUTE_LABELS: Readonly<Record<string, string>> = {
-  'POST /relay/execute': 'POST /relay/execute',
-  'POST /relay/validate': 'POST /relay/validate',
-  'GET /relay/status': 'GET /relay/status',
+  'POST /relay/execute': '/relay/execute',
+  'POST /relay/validate': '/relay/validate',
+  'GET /relay/status': '/relay/status',
 };
 const UNKNOWN_ROUTE_LABEL = 'unknown';
 
@@ -27,10 +38,13 @@ export function createMetricsCollectorMiddleware(mockMode?: boolean): RequestHan
       return;
     }
 
-    const route = `${req.method.toUpperCase()} ${req.path}`;
-    relayRequestTotal.increment(RELAY_ROUTE_LABELS[route] ?? UNKNOWN_ROUTE_LABEL);
+    const requestMethod = req.method.toUpperCase();
+    const method = HTTP_METHOD_LABELS.has(requestMethod) ? requestMethod : 'OTHER';
+    const requestRoute = `${requestMethod} ${req.path}`;
+    const route = RELAY_ROUTE_LABELS[requestRoute] ?? UNKNOWN_ROUTE_LABEL;
 
     res.on('finish', () => {
+      relayRequestTotal.increment(method, route, String(res.statusCode));
       const startMs = (req as LoggedRequest).startTime ?? Date.now();
       const durationSeconds = (Date.now() - startMs) / 1000;
 

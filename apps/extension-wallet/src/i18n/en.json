@@ -24,7 +24,6 @@
       "security": "Security",
       "privacy": "Privacy",
       "about": "About",
-      "notificationsDemo": "Notifications (Demo)",
       "account": "Account"
     },
     "network": {
@@ -129,23 +128,6 @@
       "connectedAccount": "Connected account",
       "connectedSince": "Connected since",
       "revokeAccess": "Revoke access"
-    },
-    "toastDemo": {
-      "success": {
-        "label": "Success Toast",
-        "description": "Payment sent successfully",
-        "message": "Payment sent successfully!"
-      },
-      "error": {
-        "label": "Error Toast",
-        "description": "Simulate a transaction error",
-        "message": "Transaction failed. Please retry."
-      },
-      "info": {
-        "label": "Info Toast",
-        "description": "Address copied to clipboard",
-        "message": "Address copied to clipboard"
-      }
     }
   }
 }

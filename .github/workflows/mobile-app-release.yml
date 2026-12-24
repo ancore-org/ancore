@@ -63,11 +63,18 @@ jobs:
       MATCH_GIT_TOKEN: ${{ secrets.FASTLANE_MATCH_GIT_TOKEN }}
     steps:
       - name: Set ref
+        env:
+          INPUT_REF_NAME: ${{ github.event.inputs.ref_name }}
+          DEFAULT_REF_NAME: ${{ github.ref_name }}
         run: |
-          if [[ -n "${{ github.event.inputs.ref_name }}" ]]; then
-            echo "REF_NAME=${{ github.event.inputs.ref_name }}" >> "$GITHUB_ENV"
+          if [[ -n "$INPUT_REF_NAME" ]]; then
+            if [[ ! "$INPUT_REF_NAME" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+              printf 'ERROR: Invalid ref_name: %s\n' "$INPUT_REF_NAME" >&2
+              exit 1
+            fi
+            printf 'REF_NAME=%s\n' "$INPUT_REF_NAME" >> "$GITHUB_ENV"
           else
-            echo "REF_NAME=${{ github.ref_name }}" >> "$GITHUB_ENV"
+            printf 'REF_NAME=%s\n' "$DEFAULT_REF_NAME" >> "$GITHUB_ENV"
           fi
 
       - uses: actions/checkout@v7
@@ -76,8 +83,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
-        with:
-          version: 9
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -105,9 +110,10 @@ jobs:
       - name: Set mobile build env
         working-directory: ${{ env.MOBILE_APP_DIR }}
         env:
+          BUILD_ENV: ${{ github.event.inputs.build_env || 'prod' }}
           UPLOAD_TO_TESTFLIGHT: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.upload_to_testflight || 'yes' }}
           UPLOAD_TO_GOOGLE_PLAY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.upload_to_google_play || 'yes' }}
-        run: ./scripts/gh-mobile-env.sh "${{ github.event.inputs.build_env || 'prod' }}"
+        run: ./scripts/gh-mobile-env.sh "$BUILD_ENV"
 
       - name: Setup Ruby
         uses: ruby/setup-ruby@v1
@@ -150,11 +156,18 @@ jobs:
       GCP_SERVICE_ACCOUNT_EMAIL: ${{ vars.GCP_SERVICE_ACCOUNT_EMAIL }}
     steps:
       - name: Set ref
+        env:
+          INPUT_REF_NAME: ${{ github.event.inputs.ref_name }}
+          DEFAULT_REF_NAME: ${{ github.ref_name }}
         run: |
-          if [[ -n "${{ github.event.inputs.ref_name }}" ]]; then
-            echo "REF_NAME=${{ github.event.inputs.ref_name }}" >> "$GITHUB_ENV"
+          if [[ -n "$INPUT_REF_NAME" ]]; then
+            if [[ ! "$INPUT_REF_NAME" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+              printf 'ERROR: Invalid ref_name: %s\n' "$INPUT_REF_NAME" >&2
+              exit 1
+            fi
+            printf 'REF_NAME=%s\n' "$INPUT_REF_NAME" >> "$GITHUB_ENV"
           else
-            echo "REF_NAME=${{ github.ref_name }}" >> "$GITHUB_ENV"
+            printf 'REF_NAME=%s\n' "$DEFAULT_REF_NAME" >> "$GITHUB_ENV"
           fi
 
       - uses: actions/checkout@v7
@@ -174,8 +187,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
-        with:
-          version: 9
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -210,9 +221,10 @@ jobs:
       - name: Set mobile build env
         working-directory: ${{ env.MOBILE_APP_DIR }}
         env:
+          BUILD_ENV: ${{ github.event.inputs.build_env || 'prod' }}
           UPLOAD_TO_TESTFLIGHT: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.upload_to_testflight || 'yes' }}
           UPLOAD_TO_GOOGLE_PLAY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.upload_to_google_play || 'yes' }}
-        run: ./scripts/gh-mobile-env.sh "${{ github.event.inputs.build_env || 'prod' }}"
+        run: ./scripts/gh-mobile-env.sh "$BUILD_ENV"
 
       - name: Setup Ruby
         uses: ruby/setup-ruby@v1

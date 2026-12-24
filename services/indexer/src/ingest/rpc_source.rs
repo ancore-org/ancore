@@ -40,6 +40,7 @@ pub struct RpcSourceConfig {
 pub struct RpcEventSource {
     client: Client,
     config: RpcSourceConfig,
+    latest_ledger: Option<u32>,
 }
 
 impl RpcEventSource {
@@ -48,14 +49,22 @@ impl RpcEventSource {
             .timeout(DEFAULT_TIMEOUT)
             .build()
             .expect("reqwest client with default TLS backend should always build");
-        Self { client, config }
+        Self {
+            client,
+            config,
+            latest_ledger: None,
+        }
     }
 
     /// Build a client against an already-configured `reqwest::Client` —
     /// used by tests to point at a mock server with test-friendly timeouts.
     #[cfg(test)]
     fn with_client(config: RpcSourceConfig, client: Client) -> Self {
-        Self { client, config }
+        Self {
+            client,
+            config,
+            latest_ledger: None,
+        }
     }
 }
 
@@ -77,6 +86,9 @@ impl EventSource for RpcEventSource {
             .call_get_events(start_ledger, limit)
             .await
             .context("getEvents RPC call")?;
+        self.latest_ledger = response
+            .latest_ledger
+            .and_then(|ledger| u32::try_from(ledger).ok());
 
         let mut out = Vec::with_capacity(response.events.len());
         for event in response.events {
@@ -93,6 +105,10 @@ impl EventSource for RpcEventSource {
             }
         }
         Ok(out)
+    }
+
+    fn latest_ledger(&self) -> Option<u32> {
+        self.latest_ledger
     }
 }
 
@@ -176,7 +192,6 @@ struct JsonRpcError {
 #[derive(Debug, Default, Deserialize)]
 struct GetEventsResult {
     events: Vec<RpcEvent>,
-    #[allow(dead_code)] // not yet consumed — see the module doc's out-of-scope note on reorg handling
     #[serde(rename = "latestLedger")]
     latest_ledger: Option<u64>,
 }
@@ -296,6 +311,7 @@ mod tests {
         assert_eq!(events[0].ledger_seq, 100);
         assert_eq!(events[0].topics, vec!["transfer".to_string()]);
         assert_eq!(events[0].tx_hash.len(), 64);
+        assert_eq!(source.latest_ledger(), Some(200));
     }
 
     #[tokio::test]

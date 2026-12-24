@@ -46,7 +46,6 @@ export interface AgentDraftIntentResponse {
 
 export interface AiAgentClientOptions {
   endpoint?: string;
-  apiKey?: string;
   fetcher?: typeof fetch;
 }
 
@@ -66,19 +65,15 @@ function resolveDefaultEndpoint(): string {
   return configured ?? 'http://localhost:3001';
 }
 
-function resolveDefaultApiKey(): string | undefined {
-  return typeof import.meta !== 'undefined' ? import.meta.env?.VITE_AI_AGENT_API_KEY : undefined;
-}
-
 /**
  * Creates a client for the ai-agent service. `fetcher` is injectable for
- * tests; `endpoint` defaults to VITE_AI_AGENT_URL or localhost:3001;
- * `apiKey` defaults to VITE_AI_AGENT_API_KEY and is sent as the `x-api-key`
- * header the service requires on every request.
+ * tests; `endpoint` defaults to VITE_AI_AGENT_URL or localhost:3001.
+ * Requests intentionally carry no API key: the extension must call a
+ * backend proxy that holds the service secret, because Vite inlines every
+ * VITE_* variable into the bundle.
  */
 export function createAiAgentClient({
   endpoint = resolveDefaultEndpoint(),
-  apiKey = resolveDefaultApiKey(),
   fetcher = fetch,
 }: AiAgentClientOptions = {}) {
   return {
@@ -93,7 +88,6 @@ export function createAiAgentClient({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(apiKey ? { 'x-api-key': apiKey } : {}),
         },
         body: JSON.stringify(params),
       });

@@ -1,4 +1,4 @@
-import type { MobileWalletEnvSource } from './environment';
+import { MobileWalletEnvironmentError, type MobileWalletEnvSource } from './environment';
 
 /** Safe dev/e2e defaults — never use in production builds. */
 export const DEV_MOBILE_WALLET_ENV: MobileWalletEnvSource = {
@@ -17,8 +17,19 @@ export const resolveMobileWalletEnv = (
     return { ...DEV_MOBILE_WALLET_ENV, ...source };
   }
 
+<<<<<<< HEAD
   // Outside __DEV__ never fall back to dev defaults. Return the provided
   // source as-is so environment resolution can surface a clear configuration
   // error when required values are missing.
   return { ...source };
 };
+=======
+  if (!source.ANCORE_ACCOUNT_CONTRACT_ID?.trim()) {
+    throw new MobileWalletEnvironmentError(
+      'Mobile wallet release configuration is missing. Pass ANCORE_ACCOUNT_CONTRACT_ID from the host app environment.'
+    );
+  }
+
+  return source;
+};
+>>>>>>> origin/main

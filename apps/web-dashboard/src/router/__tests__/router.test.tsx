@@ -124,4 +124,19 @@ describe('dashboard router', () => {
 
     expect(await screen.findByRole('heading', { name: /bulk payouts/i })).toBeInTheDocument();
   });
+
+  it('renders the invoices route for authenticated users', async () => {
+    writeSession({
+      userId: 'user-1',
+      displayName: 'Ops Admin',
+      accessToken: 'token-1',
+      refreshToken: 'refresh-1',
+      accessTokenExpiresAt: Date.now() + 60_000,
+    });
+
+    render(<DashboardAppTestHarness initialEntries={['/dashboard/invoices']} />);
+
+    expect(await screen.findByRole('heading', { name: /invoices/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /connect wallet/i })).toBeInTheDocument();
+  });
 });

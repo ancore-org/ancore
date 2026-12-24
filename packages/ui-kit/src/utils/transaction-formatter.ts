@@ -41,8 +41,13 @@ export function formatTransactionAmount(
   return `${formatted} ${assetCode}`;
 }
 
+function isValidDate(date: Date): boolean {
+  return !Number.isNaN(date.getTime());
+}
+
 export function formatTime(value: string | Date): string {
-  return format(new Date(value), 'h:mm a');
+  const date = new Date(value);
+  return isValidDate(date) ? format(date, 'h:mm a') : '--';
 }
 
 export function formatAddress(value: string, visibleCharacters = 6): string {
@@ -56,6 +61,10 @@ export function formatAddress(value: string, visibleCharacters = 6): string {
 export function getDateGroupLabel(value: string | Date): string {
   const date = new Date(value);
 
+  if (!isValidDate(date)) {
+    return 'Unknown date';
+  }
+
   if (isToday(date)) {
     return 'Today';
   }
@@ -68,14 +77,24 @@ export function getDateGroupLabel(value: string | Date): string {
 }
 
 export function groupTransactionsByDate(transactions: TransactionRecord[]): TransactionGroup[] {
-  const sorted = [...transactions].sort(
-    (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-  );
+  const sorted = [...transactions].sort((a, b) => {
+    const aTime = new Date(a.timestamp).getTime();
+    const bTime = new Date(b.timestamp).getTime();
+    const safeATime = Number.isNaN(aTime) ? Number.NEGATIVE_INFINITY : aTime;
+    const safeBTime = Number.isNaN(bTime) ? Number.NEGATIVE_INFINITY : bTime;
+
+    if (safeATime === safeBTime) {
+      return 0;
+    }
+
+    return safeATime > safeBTime ? -1 : 1;
+  });
 
   const groupedMap = new Map<string, TransactionGroup>();
 
   for (const transaction of sorted) {
-    const dateKey = format(new Date(transaction.timestamp), 'yyyy-MM-dd');
+    const date = new Date(transaction.timestamp);
+    const dateKey = isValidDate(date) ? format(date, 'yyyy-MM-dd') : 'unknown';
 
     if (!groupedMap.has(dateKey)) {
       groupedMap.set(dateKey, {
