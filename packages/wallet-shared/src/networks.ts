@@ -71,6 +71,7 @@ export function getNetworkConfig(network: StellarNetwork): NetworkConfig {
 /**
  * Resolves a network service endpoint URL (Horizon or Soroban RPC),
  * returning the override URL if provided, otherwise the canonical default.
+ * Override URLs must use the http: or https: scheme.
  */
 export function resolveNetworkEndpoint(
   network: StellarNetwork,

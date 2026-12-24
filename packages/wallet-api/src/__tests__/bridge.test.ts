@@ -64,7 +64,7 @@ describe('sendExternalRequest', () => {
     postMessage.mockRestore();
   });
 
-  it('rejects after the configured timeout', async () => {
+  it('rejects with WalletTimeoutError after the configured timeout', async () => {
     jest.useFakeTimers();
     jest.spyOn(window, 'postMessage').mockImplementation(() => {});
 
