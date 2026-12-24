@@ -20,11 +20,21 @@ on:
 permissions:
   contents: write
   packages: write
+  checks: write
 
 env:
   DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
 
 jobs:
+  # ── Release gate (reusable workflow) ─────────────────────────────────────
+  release-gate:
+    name: Release Gate
+    uses: ./.github/workflows/release-gate.yml
+    permissions:
+      contents: write
+      checks: write
+    secrets: inherit
+
   # ── Dry-run gate ─────────────────────────────────────────────────────────
   dry-run:
     name: Dry-Run Gate
@@ -33,15 +43,15 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.120.0
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Add wasm32 target
-        run: rustup target add wasm32-unknown-unknown
+        run: rustup target add wasm32v1-none
 
       - name: Install Stellar CLI
         run: |
           mkdir -p ~/.local/bin
-          curl -L https://github.com/stellar/stellar-cli/releases/download/v22.0.1/stellar-cli-22.0.1-x86_64-unknown-linux-gnu.tar.gz \
+          curl -L https://github.com/stellar/stellar-cli/releases/download/v30.1.0/stellar-cli-30.1.0-x86_64-unknown-linux-gnu.tar.gz \
             | tar xz -C ~/.local/bin
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           stellar version
@@ -79,8 +89,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
-        with:
-          version: 9
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -98,19 +106,45 @@ jobs:
       - name: Run tests
         run: pnpm test
 
-      - name: Publish to npm
-        if: |
-          startsWith(github.ref, 'refs/tags/') &&
-          env.DRY_RUN == 'false'
-        run: pnpm publish -r --no-git-checks
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-      - name: Dry-run npm publish (no-op)
+      - name: Dry-run npm publish
         if: env.DRY_RUN == 'true'
         run: |
           echo "[DRY RUN] Would publish packages to npm"
-          pnpm publish -r --no-git-checks --dry-run || true
+          pnpm publish -r --no-git-checks --dry-run
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  # ── Publish Node packages (gated on release-gate) ────────────────────────
+  publish:
+    name: Publish to npm
+    needs: [release-gate, dry-run, build]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/') && (github.event.inputs.dry_run || 'false') == 'false'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages
+        run: pnpm build
+
+      - name: Publish to npm
+        run: pnpm publish -r --no-git-checks
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -123,43 +157,49 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@1.120.0
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Add wasm32 target
-        run: rustup target add wasm32-unknown-unknown
+        run: rustup target add wasm32v1-none
 
       - name: Install Stellar CLI
         run: |
           mkdir -p ~/.local/bin
-          curl -L https://github.com/stellar/stellar-cli/releases/download/v22.0.1/stellar-cli-22.0.1-x86_64-unknown-linux-gnu.tar.gz \
+          curl -L https://github.com/stellar/stellar-cli/releases/download/v30.1.0/stellar-cli-30.1.0-x86_64-unknown-linux-gnu.tar.gz \
             | tar xz -C ~/.local/bin
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           stellar version
 
       - name: Build contracts
         working-directory: ./contracts
-        run: cargo build --target wasm32-unknown-unknown --release
+        run: cargo build --target wasm32v1-none --release
 
       - name: Optimize contracts
         working-directory: ./contracts
         run: |
           stellar contract optimize \
-            --wasm account/target/wasm32-unknown-unknown/release/ancore_account.wasm \
-            --output account/target/wasm32-unknown-unknown/release/ancore_account.optimized.wasm
+            --wasm account/target/wasm32v1-none/release/ancore_account.wasm \
+            --output account/target/wasm32v1-none/release/ancore_account.optimized.wasm
 
       - name: Upload contract artifacts
         uses: actions/upload-artifact@v7
         with:
           name: contracts
           path: |
-            contracts/account/target/wasm32-unknown-unknown/release/*.wasm
+            contracts/account/target/wasm32v1-none/release/*.wasm
 
   # ── Create GitHub release ────────────────────────────────────────────────
   github-release:
     name: Create GitHub Release
-    needs: [build, contracts]
+    needs: [release-gate, build, contracts, publish]
     runs-on: ubuntu-latest
-    if: (github.event.inputs.dry_run || 'false') == 'false'
+    if: >-
+      !failure() && !cancelled() &&
+      needs.release-gate.result == 'success' &&
+      needs.build.result == 'success' &&
+      needs.contracts.result == 'success' &&
+      (needs.publish.result == 'success' || needs.publish.result == 'skipped') &&
+      (github.event.inputs.dry_run || 'false') == 'false'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -215,20 +255,24 @@ jobs:
 
       - name: Validate rollback tag exists
         id: validate
+        env:
+          ROLLBACK_TAG: ${{ github.event.inputs.rollback_tag }}
         run: |
-          TAG="${{ github.event.inputs.rollback_tag }}"
+          TAG="$ROLLBACK_TAG"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            printf 'ERROR: Invalid rollback tag format: %s\n' "$TAG" >&2
+            exit 1
+          fi
           if git rev-parse "refs/tags/$TAG" >/dev/null 2>&1; then
-            echo "tag_sha=$(git rev-list -n1 refs/tags/$TAG)" >> "$GITHUB_OUTPUT"
-            echo "Rollback target $TAG is valid ($(git rev-list -n1 refs/tags/$TAG))"
+            echo "tag_sha=$(git rev-list -n1 "refs/tags/$TAG")" >> "$GITHUB_OUTPUT"
+            printf 'Rollback target %s is valid (%s)\n' "$TAG" "$(git rev-list -n1 "refs/tags/$TAG")"
           else
-            echo "ERROR: Tag $TAG does not exist"
+            printf 'ERROR: Tag %s does not exist\n' "$TAG" >&2
             exit 1
           fi
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
-        with:
-          version: 9
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -249,13 +293,16 @@ jobs:
         run: pnpm test
 
       - name: Rollback rehearsal summary
+        env:
+          ROLLBACK_TAG: ${{ github.event.inputs.rollback_tag }}
+          TAG_SHA: ${{ steps.validate.outputs.tag_sha }}
         run: |
           {
             echo "## Rollback Rehearsal Summary"
             echo "| Field | Value |"
             echo "|-------|-------|"
-            echo "| Target tag | \`${{ github.event.inputs.rollback_tag }}\` |"
-            echo "| Tag SHA | \`${{ steps.validate.outputs.tag_sha }}\` |"
+            printf '| Target tag | `%s` |\n' "$ROLLBACK_TAG"
+            printf '| Tag SHA | `%s` |\n' "$TAG_SHA"
             echo "| Build | ✓ passed |"
             echo "| Tests | ✓ passed |"
             echo "| Rehearsal status | PASS — rollback to this tag is viable |"

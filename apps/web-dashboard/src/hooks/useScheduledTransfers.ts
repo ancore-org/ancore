@@ -90,6 +90,13 @@ export function useScheduledTransfers(options: UseScheduledTransfersOptions = {}
 
   const createTransfer = useCallback(
     async (form: CreateScheduledTransferForm) => {
+      const startAt = new Date(form.startAt);
+      if (Number.isNaN(startAt.getTime()) || startAt.getTime() <= Date.now()) {
+        const message = 'Start time must be in the future';
+        setError(message);
+        throw new Error(message);
+      }
+
       setSubmitting(true);
       setError(null);
 
@@ -104,7 +111,7 @@ export function useScheduledTransfers(options: UseScheduledTransfersOptions = {}
           amount: form.amount,
           asset: 'XLM',
           frequency: form.frequency,
-          startAt: new Date(form.startAt).toISOString(),
+          startAt: startAt.toISOString(),
           endAt: form.endAt ? new Date(form.endAt).toISOString() : undefined,
           note: form.note,
           userApproved: true,

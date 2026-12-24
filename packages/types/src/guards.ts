@@ -9,7 +9,12 @@ import { WalletState } from './wallet';
 import { Invoice, InvoiceSchema } from './invoice';
 import { TransferPolicy, TransferPolicySchema } from './transfer-policy';
 import { ScheduledTransfer, ScheduledTransferSchema } from './scheduled-transfer';
-import { SessionKeyPolicy, SessionKeyPolicySchema } from './session-key-policy';
+import {
+  MAX_SESSION_KEY_PERMISSION,
+  MIN_SESSION_KEY_PERMISSION,
+  SessionKeyPolicy,
+  SessionKeyPolicySchema,
+} from './session-key-policy';
 import { STATEMENT_STATUSES, StatementRow, StatementStatus } from './statement';
 
 export function isSmartAccount(value: unknown): value is SmartAccount {
@@ -34,7 +39,11 @@ export function isSessionKey(value: unknown): value is SessionKey {
 
 export function isValidPermission(value: unknown): boolean {
   if (typeof value !== 'number') return false;
-  return Number.isInteger(value) && value >= 1 && value <= 15;
+  return (
+    Number.isInteger(value) &&
+    value >= MIN_SESSION_KEY_PERMISSION &&
+    value <= MAX_SESSION_KEY_PERMISSION
+  );
 }
 
 /**
@@ -100,7 +109,8 @@ export function isScheduledTransfer(value: unknown): value is ScheduledTransfer 
  * Type guard for SessionKeyPolicy.
  */
 export function isSessionKeyPolicy(value: unknown): value is SessionKeyPolicy {
-  return SessionKeyPolicySchema.safeParse(value).success;
+  const parsed = SessionKeyPolicySchema.safeParse(value);
+  return parsed.success && isValidPermission(parsed.data.permissions);
 }
 
 /**

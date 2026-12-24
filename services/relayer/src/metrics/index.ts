@@ -2,7 +2,7 @@
  * Prometheus metrics for the Relayer service.
  *
  * Exposes:
- *  - relay_request_total                 — counter of relay requests by route and status
+ *  - relay_request_total                 — counter of relay requests by method, route and status
  *  - relay_request_duration_seconds      — histogram of /relay/* handler latency
  *  - relay_errors_total                  — counter of relay errors by error code
  *  - relay_validation_failures_total     — counter of validation failures by code
@@ -31,6 +31,13 @@ interface HistogramSnapshot {
 
 interface CounterSnapshot {
   [label: string]: number;
+}
+
+export interface RelayRequestMetric {
+  method: string;
+  route: string;
+  status: string;
+  count: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -92,6 +99,28 @@ class RelayCounter {
 
   snapshot(): CounterSnapshot {
     return Object.fromEntries(this.counts);
+  }
+
+  reset(): void {
+    this.counts.clear();
+  }
+}
+
+class RelayRequestCounter {
+  private readonly counts = new Map<string, RelayRequestMetric>();
+
+  increment(method: string, route: string, status: string): void {
+    const key = JSON.stringify([method, route, status]);
+    const metric = this.counts.get(key);
+    if (metric) {
+      metric.count += 1;
+      return;
+    }
+    this.counts.set(key, { method, route, status, count: 1 });
+  }
+
+  snapshot(): RelayRequestMetric[] {
+    return [...this.counts.values()];
   }
 
   reset(): void {
@@ -168,7 +197,7 @@ class LabelledRelayHistogram {
 // Singleton registry
 // ---------------------------------------------------------------------------
 
-export const relayRequestTotal = new RelayCounter();
+export const relayRequestTotal = new RelayRequestCounter();
 export const relayLatency = new RelayHistogram([
   0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10,
 ]);
@@ -312,14 +341,19 @@ function renderCounter(name: string, help: string, c: RelayCounter, label: strin
   return lines;
 }
 
-function renderCounterNoLabel(name: string, help: string, c: RelayCounter): string[] {
-  const snap = c.snapshot();
-  const lines: string[] = [`# HELP ${name} ${help}`, `# TYPE ${name} counter`];
-  for (const [key, count] of Object.entries(snap)) {
-    lines.push(`${name}{route="${key}"} ${count}`);
+function renderRelayRequestCounter(c: RelayRequestCounter): string[] {
+  const metrics = c.snapshot();
+  const lines = [
+    '# HELP relay_request_total Counter of relay requests by method, route and status',
+    '# TYPE relay_request_total counter',
+  ];
+  for (const { method, route, status, count } of metrics) {
+    lines.push(
+      `relay_request_total{method="${method}",route="${route}",status="${status}"} ${count}`
+    );
   }
-  if (Object.keys(snap).length === 0) {
-    lines.push(`${name}{route=""} 0`);
+  if (metrics.length === 0) {
+    lines.push('relay_request_total{method="",route="",status=""} 0');
   }
   return lines;
 }
@@ -354,11 +388,7 @@ export function renderPrometheusMetrics(): string {
   );
 
   lines.push(
-    ...renderCounterNoLabel(
-      'relay_request_total',
-      'Counter of relay requests by route',
-      relayRequestTotal
-    )
+    ...renderRelayRequestCounter(relayRequestTotal)
   );
 
   lines.push(
