@@ -25,21 +25,16 @@ pub struct StatementRow {
     id: String,
     timestamp: DateTime<Utc>,
     counterparty: String,
-<<<<<<< HEAD
-    amount: String,
-    asset: String,
-    status: Option<String>,
-    memo_or_reference: Option<String>,
-=======
     /// Null when the source activity did not record an amount.
     amount: Option<String>,
     /// `XLM` for native payments, otherwise the asset code.
     asset_code: String,
     /// Issuer account for credit assets; null for native XLM.
     asset_issuer: Option<String>,
-    status: String,
-    memo_or_reference: String,
->>>>>>> origin/main
+    /// Null when the ingested activity carries no status.
+    status: Option<String>,
+    /// Null when neither a memo nor a reference was recorded; never the tx hash.
+    memo_or_reference: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -66,13 +61,6 @@ fn metadata_string(metadata: Option<&serde_json::Value>, key: &str) -> Option<St
         .map(ToString::to_string)
 }
 
-<<<<<<< HEAD
-fn statement_row(activity: crate::repositories::account_activity::ActivityRecord) -> StatementRow {
-    let status = metadata_string(activity.metadata.as_ref(), "status");
-    let memo_or_reference = metadata_string(activity.metadata.as_ref(), "memoOrReference")
-        .or_else(|| metadata_string(activity.metadata.as_ref(), "memo"))
-        .or_else(|| metadata_string(activity.metadata.as_ref(), "reference"));
-=======
 fn statement_asset(
     raw_asset: Option<&str>,
     asset_code: Option<&str>,
@@ -89,31 +77,23 @@ fn statement_asset(
 }
 
 fn to_statement_row(activity: ActivityRecord) -> StatementRow {
-    let status = metadata_string(activity.metadata.as_ref(), "status")
-        .unwrap_or_else(|| "unknown".to_string());
+    let status = metadata_string(activity.metadata.as_ref(), "status");
     let memo_or_reference = metadata_string(activity.metadata.as_ref(), "memoOrReference")
         .or_else(|| metadata_string(activity.metadata.as_ref(), "memo"))
-        .or_else(|| metadata_string(activity.metadata.as_ref(), "reference"))
-        .unwrap_or_else(|| activity.tx_hash.clone());
+        .or_else(|| metadata_string(activity.metadata.as_ref(), "reference"));
     let (asset_code, asset_issuer) = statement_asset(
         activity.asset.as_deref(),
         activity.asset_code.as_deref(),
         activity.asset_issuer.as_deref(),
     );
->>>>>>> origin/main
 
     StatementRow {
         id: activity.id.to_string(),
         timestamp: activity.created_at,
         counterparty: activity.counterparty.unwrap_or_else(|| "—".to_string()),
-<<<<<<< HEAD
-        amount: activity.amount.unwrap_or_else(|| "0".to_string()),
-        asset: activity.asset.unwrap_or_else(|| "XLM".to_string()),
-=======
         amount: activity.amount,
         asset_code,
         asset_issuer,
->>>>>>> origin/main
         status,
         memo_or_reference,
     }
@@ -153,11 +133,7 @@ pub async fn rows_handler(
     )
     .await?;
 
-<<<<<<< HEAD
-    let rows = result.items.into_iter().map(statement_row).collect();
-=======
     let rows = result.items.into_iter().map(to_statement_row).collect();
->>>>>>> origin/main
 
     Ok(Json(StatementRowsResponse {
         rows,
@@ -168,26 +144,6 @@ pub async fn rows_handler(
 #[cfg(test)]
 mod tests {
     use super::*;
-<<<<<<< HEAD
-    use crate::repositories::account_activity::ActivityRecord;
-    use chrono::TimeZone;
-    use uuid::Uuid;
-
-    fn sample_activity(metadata: Option<serde_json::Value>) -> ActivityRecord {
-        ActivityRecord {
-            id: Uuid::nil(),
-            account_id: "GACCOUNT".to_string(),
-            activity_type: "payment".to_string(),
-            amount: Some("10.0000000".to_string()),
-            asset: Some("native".to_string()),
-            asset_code: Some("XLM".to_string()),
-            asset_issuer: None,
-            counterparty: Some("GCOUNTERPARTY".to_string()),
-            tx_hash: "a".repeat(64),
-            ledger_seq: 42,
-            created_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
-            metadata,
-=======
     use chrono::TimeZone;
     use uuid::Uuid;
 
@@ -210,39 +166,10 @@ mod tests {
             ledger_seq: 1,
             created_at: Utc.with_ymd_and_hms(2024, 1, 15, 10, 30, 0).unwrap(),
             metadata: None,
->>>>>>> origin/main
         }
     }
 
     #[test]
-<<<<<<< HEAD
-    fn statement_row_uses_ingested_status_and_memo() {
-        let row = statement_row(sample_activity(Some(
-            serde_json::json!({ "status": "confirmed", "memo": "invoice-42" }),
-        )));
-
-        assert_eq!(row.status.as_deref(), Some("confirmed"));
-        assert_eq!(row.memo_or_reference.as_deref(), Some("invoice-42"));
-    }
-
-    #[test]
-    fn statement_row_prefers_memo_or_reference_key() {
-        let row = statement_row(sample_activity(Some(serde_json::json!({
-            "status": "confirmed",
-            "memo": "fallback",
-            "memoOrReference": "primary"
-        }))));
-
-        assert_eq!(row.memo_or_reference.as_deref(), Some("primary"));
-    }
-
-    #[test]
-    fn statement_row_does_not_invent_status_or_memo() {
-        let row = statement_row(sample_activity(None));
-
-        assert_eq!(row.status, None);
-        assert_eq!(row.memo_or_reference, None);
-=======
     fn native_activity_reads_as_xlm() {
         let row = to_statement_row(activity(Some("10.0"), Some("native"), Some("XLM"), None));
 
@@ -305,11 +232,45 @@ mod tests {
         assert_eq!(row.asset_issuer.as_deref(), Some(issuer));
     }
 
+    fn with_metadata(metadata: Option<serde_json::Value>) -> ActivityRecord {
+        let mut record = activity(Some("10.0"), Some("native"), Some("XLM"), None);
+        record.metadata = metadata;
+        record
+    }
+
+    #[test]
+    fn statement_row_uses_ingested_status_and_memo() {
+        let row = to_statement_row(with_metadata(Some(
+            serde_json::json!({ "status": "confirmed", "memo": "invoice-42" }),
+        )));
+
+        assert_eq!(row.status.as_deref(), Some("confirmed"));
+        assert_eq!(row.memo_or_reference.as_deref(), Some("invoice-42"));
+    }
+
+    #[test]
+    fn statement_row_prefers_memo_or_reference_key() {
+        let row = to_statement_row(with_metadata(Some(serde_json::json!({
+            "status": "confirmed",
+            "memo": "fallback",
+            "memoOrReference": "primary"
+        }))));
+
+        assert_eq!(row.memo_or_reference.as_deref(), Some("primary"));
+    }
+
+    #[test]
+    fn statement_row_does_not_invent_status_or_memo() {
+        let row = to_statement_row(with_metadata(None));
+
+        assert_eq!(row.status, None);
+        assert_eq!(row.memo_or_reference, None);
+    }
+
     #[test]
     fn missing_asset_falls_back_to_unknown() {
         let row = to_statement_row(activity(Some("1"), None, None, None));
         assert_eq!(row.asset_code, "unknown");
         assert_eq!(row.asset_issuer, None);
->>>>>>> origin/main
     }
 }

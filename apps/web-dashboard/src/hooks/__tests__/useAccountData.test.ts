@@ -71,9 +71,48 @@ describe('useAccountData', () => {
       address: mockAddress,
       balance: 0,
       status: 'unfunded',
-      lastActivity: expect.any(Date),
+      lastActivity: null,
     });
     expect(result.current.error).toBeNull();
+  });
+
+  it('shows an error, not unfunded, for a proxy 404 with a non-Horizon body (#1939)', async () => {
+    (global.fetch as any).mockResolvedValue(
+      new Response('<html>404 Not Found</html>', { status: 404, statusText: 'Not Found' })
+    );
+
+    const { result } = renderHook(() => useAccountData(mockAddress));
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.account).toBeNull();
+    expect(result.current.error).toBeInstanceOf(Error);
+  });
+
+  it('does not treat another error that mentions 404 as unfunded (#1939)', async () => {
+    (global.fetch as any).mockRejectedValue(new Error('upstream responded with 404 gateway'));
+
+    const { result } = renderHook(() => useAccountData(mockAddress));
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.account).toBeNull();
+    expect(result.current.error?.message).toContain('404 gateway');
+  });
+
+  it('shows Unknown activity, not today, when a funded account has no timestamp (#1940)', async () => {
+    (global.fetch as any).mockResolvedValue(
+      new Response(JSON.stringify({ balances: [{ asset_type: 'native', balance: '5.0000000' }] }), {
+        status: 200,
+      })
+    );
+
+    const { result } = renderHook(() => useAccountData(mockAddress));
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(result.current.account?.status).toBe('active');
+    expect(result.current.account?.lastActivity).toBeNull();
   });
 
   it('handles network or Horizon server error', async () => {

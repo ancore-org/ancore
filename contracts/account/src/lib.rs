@@ -80,9 +80,15 @@ pub enum ContractError {
     InvalidThreshold = 19,
     /// Owner being added is already registered
     OwnerAlreadyExists = 20,
+<<<<<<< HEAD
+    /// Owner being removed is not registered
+    OwnerNotFound = 21,
+    /// Cannot remove the last remaining owner
+=======
     /// Owner being removed or updated is not registered
     OwnerNotFound = 21,
     /// Removing this owner would leave the account without any owners
+>>>>>>> origin/main
     LastOwner = 22,
 }
 
@@ -232,6 +238,16 @@ const INSTANCE_BUMP_THRESHOLD: u32 = 15 * DAY_IN_LEDGERS; // 15 days
 const MIN_MILLISECONDS_TIMESTAMP: u64 = 100_000_000_000;
 /// Maximum number of contracts that may be stored in a session-key allowlist.
 pub const MAX_ALLOWED_CONTRACTS: u32 = 50;
+/// Highest contract version accepted by `migrate()`.
+///
+/// `upgrade()` increments the stored version with `checked_add(1)`, so the
+/// version must stay strictly below `u32::MAX` for `upgrade()` to remain
+/// callable. `migrate()` rejects any `new_version` above this ceiling.
+pub const MAX_VERSION: u32 = u32::MAX - 1;
+
+/// Domain tag prepended to the canonical execute signing payload.
+/// Must match the SDK signer in `packages/account-abstraction/src/execute.ts`.
+pub const SIGNING_DOMAIN_TAG: &[u8] = b"ancore.account.execute.v1";
 
 /// Permission bit for send payment operations
 pub const PERMISSION_SEND_PAYMENT: u32 = validation::PERMISSION_SEND_PAYMENT;
@@ -306,6 +322,26 @@ impl AncoreAccount {
             .ok_or(ContractError::NotInitialized)
     }
 
+    /// Returns true once multi-owner mode has been initialized via
+    /// `initialize_multi_owner`. In that mode the single-owner authority path is
+    /// permanently disabled and all owner-gated entry points require a quorum.
+    fn is_multi_owner_mode(env: &Env) -> bool {
+        env.storage().instance().has(&DataKey::Owners)
+    }
+
+    /// Require single-owner authorization for owner-gated entry points.
+    ///
+    /// Rejects with `Unauthorized` once multi-owner mode has been initialized so
+    /// the original single owner cannot retain authority after the migration.
+    fn require_single_owner(env: &Env) -> Result<(), ContractError> {
+        if Self::is_multi_owner_mode(env) {
+            return Err(ContractError::Unauthorized);
+        }
+        let owner = Self::get_owner(env.clone())?;
+        owner.require_auth();
+        Ok(())
+    }
+
     /// Get the current nonce
     pub fn get_nonce(env: Env) -> Result<u64, ContractError> {
         Ok(env.storage().instance().get(&DataKey::Nonce).unwrap_or(0))
@@ -349,6 +385,11 @@ impl AncoreAccount {
             // Owner auth path: reject any session-key auth parameters.
             CallerIdentity::Owner => {
                 if session_pub_key.is_some() || signature.is_some() || signature_payload.is_some() {
+                    return Err(ContractError::InvalidCallerIdentity);
+                }
+                // Once multi-owner mode is active the single-owner path is closed;
+                // callers must use CallerIdentity::Quorum instead.
+                if Self::is_multi_owner_mode(&env) {
                     return Err(ContractError::InvalidCallerIdentity);
                 }
                 let owner = Self::get_owner(env.clone())?;
@@ -521,8 +562,7 @@ impl AncoreAccount {
             spend_window_seconds,
         )?;
 
-        let owner = Self::get_owner(env.clone())?;
-        owner.require_auth();
+        Self::require_single_owner(&env)?;
 
         // Validate permission vector contains only valid/known permissions and no duplicates
         let mut permission_buf = [0u32; 8];
@@ -583,8 +623,7 @@ impl AncoreAccount {
 
     /// Revoke a session key
     pub fn revoke_session_key(env: Env, public_key: BytesN<32>) -> Result<(), ContractError> {
-        let owner = Self::get_owner(env.clone())?;
-        owner.require_auth();
+        Self::require_single_owner(&env)?;
 
         if !env
             .storage()
@@ -618,8 +657,7 @@ impl AncoreAccount {
         public_key: BytesN<32>,
         allowed_contracts: Option<Vec<Address>>,
     ) -> Result<(), ContractError> {
-        let owner = Self::get_owner(env.clone())?;
-        owner.require_auth();
+        Self::require_single_owner(&env)?;
 
         let mut session_key = Self::get_session_key(env.clone(), public_key.clone())
             .ok_or(ContractError::SessionKeyNotFound)?;
@@ -651,8 +689,7 @@ impl AncoreAccount {
     /// It is called before each `execute()` invocation. Returning `Ok(())` approves
     /// the operation; returning `Err(_)` rejects it with `InsufficientPermission`.
     pub fn register_module(env: Env, module: Address) -> Result<(), ContractError> {
-        let owner = Self::get_owner(env.clone())?;
-        owner.require_auth();
+        Self::require_single_owner(&env)?;
 
         let mut modules: Vec<Address> = env
             .storage()
@@ -680,8 +717,7 @@ impl AncoreAccount {
 
     /// Unregister a validation module (owner only).
     pub fn unregister_module(env: Env, module: Address) -> Result<(), ContractError> {
-        let owner = Self::get_owner(env.clone())?;
-        owner.require_auth();
+        Self::require_single_owner(&env)?;
 
         let modules: Vec<Address> = env
             .storage()
@@ -780,6 +816,10 @@ impl AncoreAccount {
         env.storage()
             .instance()
             .set(&DataKey::Threshold, &threshold);
+
+        // End the single-owner authority model: the original owner key no longer
+        // grants any authority once multi-owner mode is active.
+        env.storage().instance().remove(&DataKey::Owner);
 
         env.storage()
             .instance()
@@ -944,8 +984,7 @@ impl AncoreAccount {
     /// - Requires owner authorization
     /// - `new_wasm_hash` must be non-zero; an all-zero hash is never a valid WASM hash
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), ContractError> {
-        let owner = Self::get_owner(env.clone())?;
-        owner.require_auth();
+        Self::require_single_owner(&env)?;
 
         if new_wasm_hash == BytesN::from_array(&env, &[0u8; 32]) {
             return Err(ContractError::InvalidWasmHash);
@@ -980,12 +1019,13 @@ impl AncoreAccount {
     /// # Security
     /// - Requires owner authorization
     /// - Migration version must be strictly increasing
+    /// - Migration version must not exceed [`MAX_VERSION`] (`u32::MAX - 1`) so that
+    ///   a subsequent `upgrade()` can always increment the version without overflow
     pub fn migrate(env: Env, new_version: u32) -> Result<(), ContractError> {
-        let owner = Self::get_owner(env.clone())?;
-        owner.require_auth();
+        Self::require_single_owner(&env)?;
 
         let current_version = Self::get_version(env.clone());
-        if new_version <= current_version {
+        if new_version <= current_version || new_version > MAX_VERSION {
             return Err(ContractError::InvalidVersion);
         }
 
@@ -1021,8 +1061,7 @@ impl AncoreAccount {
 
     /// Refresh the TTL of a session key
     pub fn refresh_session_key_ttl(env: Env, public_key: BytesN<32>) -> Result<(), ContractError> {
-        let owner = Self::get_owner(env.clone())?;
-        owner.require_auth();
+        Self::require_single_owner(&env)?;
 
         let mut session_key = Self::get_session_key(env.clone(), public_key.clone())
             .ok_or(ContractError::SessionKeyNotFound)?;
@@ -1114,9 +1153,17 @@ impl AncoreAccount {
     }
 
     /// Create canonical signature payload for replay protection.
+<<<<<<< HEAD
+    /// This MUST match the exact format used by test helpers and the SDK signer
+    /// for signature verification.
+    /// Critical security: Binds signatures to the account contract address, a
+    /// domain tag, and the specific (to, function, args, nonce) tuple so a
+    /// signature cannot be replayed on another account or in another context.
+=======
     /// This MUST match the exact format used by test helpers and the SDK signer.
     /// Critical security: Binds signatures to the account contract address, domain tag,
     /// and a specific (to, function, args, nonce) tuple.
+>>>>>>> origin/main
     fn canonical_execute_signing_payload(
         env: &Env,
         to: &Address,
@@ -1125,8 +1172,15 @@ impl AncoreAccount {
         nonce: u64,
     ) -> soroban_sdk::Bytes {
         let mut payload = soroban_sdk::Bytes::new(env);
+<<<<<<< HEAD
+        // Domain tag: prevents cross-protocol signature reuse.
+        payload.append(&soroban_sdk::Bytes::from_slice(env, SIGNING_DOMAIN_TAG));
+        // Account binding: prevents cross-account signature replay.
+        payload.append(&env.current_contract_address().to_xdr(env));
+=======
         payload.append(&env.current_contract_address().to_xdr(env));
         payload.append(&Symbol::new(env, EXECUTE_SIGNING_DOMAIN_TAG).to_xdr(env));
+>>>>>>> origin/main
         payload.append(&to.clone().to_xdr(env));
         payload.append(&function.clone().to_xdr(env));
         payload.append(&args.clone().to_xdr(env));
@@ -2047,6 +2101,175 @@ mod test {
 
         // Version must remain at 2
         assert_eq!(client.get_version(), 2);
+    }
+
+    #[test]
+    fn test_migrate_rejects_u32_max() {
+        let env = Env::default();
+        let contract_id = env.register_contract(None, AncoreAccount);
+        let client = AncoreAccountClient::new(&env, &contract_id);
+
+        let owner = Address::generate(&env);
+        init(&env, &client, &owner);
+
+        env.mock_all_auths();
+
+        // u32::MAX would make every subsequent upgrade() overflow.
+        let result = client.try_migrate(&u32::MAX);
+        assert_eq!(result, Err(Ok(ContractError::InvalidVersion)));
+        assert_eq!(client.get_version(), 1);
+
+        // One above the ceiling is rejected as well.
+        let result = client.try_migrate(&(MAX_VERSION + 1));
+        assert_eq!(result, Err(Ok(ContractError::InvalidVersion)));
+        assert_eq!(client.get_version(), 1);
+    }
+
+    #[test]
+    fn test_upgrade_succeeds_after_migrate_to_max_version() {
+        let env = Env::default();
+        let contract_id = env.register_contract(None, AncoreAccount);
+        let client = AncoreAccountClient::new(&env, &contract_id);
+
+        let owner = Address::generate(&env);
+        init(&env, &client, &owner);
+        env.mock_all_auths();
+
+        client.migrate(&MAX_VERSION);
+        assert_eq!(client.get_version(), MAX_VERSION);
+
+        let wasm_hash = BytesN::from_array(&env, &[7u8; 32]);
+        let result = client.try_upgrade(&wasm_hash);
+        assert!(result.is_ok(), "upgrade must succeed after migrate");
+        assert_eq!(client.get_version(), u32::MAX);
+    }
+
+    #[test]
+    fn test_execute_rejects_mismatched_signature_payload() {
+        let env = Env::default();
+        let contract_id = env.register_contract(None, AncoreAccount);
+        let client = AncoreAccountClient::new(&env, &contract_id);
+
+        let owner = Address::generate(&env);
+        init(&env, &client, &owner);
+        env.mock_all_auths();
+
+        env.ledger().set_timestamp(1_000);
+
+        let signing_key = SigningKey::generate(&mut OsRng);
+        let session_pk = BytesN::from_array(&env, &signing_key.verifying_key().to_bytes());
+
+        let expires_at = env.ledger().timestamp() + 10_000;
+        let mut permissions = Vec::new(&env);
+        permissions.push_back(PERMISSION_EXECUTE);
+        client.add_session_key(
+            &session_pk,
+            &expires_at,
+            &permissions,
+            &None,
+            &None,
+            &None,
+            &0u64,
+        );
+
+        let callee_id = env.register_contract(None, AncoreAccount);
+        let function = soroban_sdk::symbol_short!("get_nonce");
+        let args = Vec::new(&env);
+
+        // Sign the canonical payload for nonce 0, then submit it for nonce 1.
+        let (sig, payload) = sign_payload(&env, &signing_key, &callee_id, &function, &args, 0);
+        let result = client.try_execute(
+            &CallerIdentity::SessionKey(session_pk.clone()),
+            &callee_id,
+            &function,
+            &args,
+            &1u64,
+            &Some(session_pk),
+            &Some(sig),
+            &Some(payload),
+        );
+        assert_eq!(result, Err(Ok(ContractError::SignaturePayloadMismatch)));
+        assert_eq!(client.get_nonce(), 0);
+    }
+
+    #[test]
+    fn test_execute_owner_rejects_session_signature() {
+        let env = Env::default();
+        let contract_id = env.register_contract(None, AncoreAccount);
+        let client = AncoreAccountClient::new(&env, &contract_id);
+
+        let owner = Address::generate(&env);
+        init(&env, &client, &owner);
+        env.mock_all_auths();
+
+        let callee_id = env.register_contract(None, AncoreAccount);
+        let function = soroban_sdk::symbol_short!("get_nonce");
+        let args = Vec::new(&env);
+
+        let signing_key = SigningKey::generate(&mut OsRng);
+        let session_pk = BytesN::from_array(&env, &signing_key.verifying_key().to_bytes());
+        let (sig, payload) = sign_payload(&env, &signing_key, &callee_id, &function, &args, 0);
+
+        let result = client.try_execute(
+            &CallerIdentity::Owner,
+            &callee_id,
+            &function,
+            &args,
+            &0u64,
+            &Some(session_pk),
+            &Some(sig),
+            &Some(payload),
+        );
+        assert_eq!(result, Err(Ok(ContractError::InvalidCallerIdentity)));
+        assert_eq!(client.get_nonce(), 0);
+    }
+
+    #[test]
+    fn test_execute_session_key_rejects_mismatched_session_pub_key() {
+        let env = Env::default();
+        let contract_id = env.register_contract(None, AncoreAccount);
+        let client = AncoreAccountClient::new(&env, &contract_id);
+
+        let owner = Address::generate(&env);
+        init(&env, &client, &owner);
+        env.mock_all_auths();
+
+        env.ledger().set_timestamp(1_000);
+
+        let signing_key = SigningKey::generate(&mut OsRng);
+        let session_pk = BytesN::from_array(&env, &signing_key.verifying_key().to_bytes());
+
+        let expires_at = env.ledger().timestamp() + 10_000;
+        let mut permissions = Vec::new(&env);
+        permissions.push_back(PERMISSION_EXECUTE);
+        client.add_session_key(
+            &session_pk,
+            &expires_at,
+            &permissions,
+            &None,
+            &None,
+            &None,
+            &0u64,
+        );
+
+        let callee_id = env.register_contract(None, AncoreAccount);
+        let function = soroban_sdk::symbol_short!("get_nonce");
+        let args = Vec::new(&env);
+        let (sig, payload) = sign_payload(&env, &signing_key, &callee_id, &function, &args, 0);
+
+        let other_pk = BytesN::from_array(&env, &[42u8; 32]);
+        let result = client.try_execute(
+            &CallerIdentity::SessionKey(session_pk),
+            &callee_id,
+            &function,
+            &args,
+            &0u64,
+            &Some(other_pk),
+            &Some(sig),
+            &Some(payload),
+        );
+        assert_eq!(result, Err(Ok(ContractError::InvalidCallerIdentity)));
+        assert_eq!(client.get_nonce(), 0);
     }
 
     /// Integration test for execute() via a session-key signature.
@@ -3142,6 +3365,170 @@ mod test {
     }
 
     #[test]
+    fn test_single_owner_execute_rejected_after_multi_owner_init() {
+        let env = Env::default();
+        let contract_id = env.register_contract(None, AncoreAccount);
+        let client = AncoreAccountClient::new(&env, &contract_id);
+
+        let owner = Address::generate(&env);
+        init(&env, &client, &owner);
+        env.mock_all_auths();
+
+        let owner2 = Address::generate(&env);
+        let mut owners = Vec::new(&env);
+        owners.push_back(owner.clone());
+        owners.push_back(owner2.clone());
+        client.initialize_multi_owner(&owners, &2);
+
+        let callee_id = env.register_contract(None, AncoreAccount);
+        let function = soroban_sdk::symbol_short!("get_nonce");
+        let args = Vec::new(&env);
+
+        let result = client.try_execute(
+            &CallerIdentity::Owner,
+            &callee_id,
+            &function,
+            &args,
+            &0u64,
+            &None,
+            &None,
+            &None,
+        );
+        assert_eq!(result, Err(Ok(ContractError::InvalidCallerIdentity)));
+        assert_eq!(client.get_nonce(), 0);
+    }
+
+    #[test]
+    fn test_single_owner_upgrade_rejected_after_multi_owner_init() {
+        let env = Env::default();
+        let contract_id = env.register_contract(None, AncoreAccount);
+        let client = AncoreAccountClient::new(&env, &contract_id);
+
+        let owner = Address::generate(&env);
+        init(&env, &client, &owner);
+        env.mock_all_auths();
+
+        let owner2 = Address::generate(&env);
+        let mut owners = Vec::new(&env);
+        owners.push_back(owner.clone());
+        owners.push_back(owner2.clone());
+        client.initialize_multi_owner(&owners, &2);
+
+        let wasm_hash = BytesN::from_array(&env, &[7u8; 32]);
+        let result = client.try_upgrade(&wasm_hash);
+        assert_eq!(result, Err(Ok(ContractError::Unauthorized)));
+    }
+
+    #[test]
+    fn test_single_owner_add_session_key_rejected_after_multi_owner_init() {
+        let env = Env::default();
+        let contract_id = env.register_contract(None, AncoreAccount);
+        let client = AncoreAccountClient::new(&env, &contract_id);
+
+        let owner = Address::generate(&env);
+        init(&env, &client, &owner);
+        env.mock_all_auths();
+
+        let owner2 = Address::generate(&env);
+        let mut owners = Vec::new(&env);
+        owners.push_back(owner.clone());
+        owners.push_back(owner2.clone());
+        client.initialize_multi_owner(&owners, &2);
+
+        let session_pk = BytesN::from_array(&env, &[21u8; 32]);
+        let expires_at = 9_999_999_999u64;
+        let mut permissions = Vec::new(&env);
+        permissions.push_back(PERMISSION_EXECUTE);
+
+        let result = client.try_add_session_key(
+            &session_pk,
+            &expires_at,
+            &permissions,
+            &None,
+            &None,
+            &None,
+            &0u64,
+        );
+        assert_eq!(result, Err(Ok(ContractError::Unauthorized)));
+    }
+
+    #[test]
+    fn test_session_key_signature_rejected_on_other_account() {
+        let env = Env::default();
+        let contract_a = env.register_contract(None, AncoreAccount);
+        let client_a = AncoreAccountClient::new(&env, &contract_a);
+        let contract_b = env.register_contract(None, AncoreAccount);
+        let client_b = AncoreAccountClient::new(&env, &contract_b);
+
+        let owner_a = Address::generate(&env);
+        let owner_b = Address::generate(&env);
+        init(&env, &client_a, &owner_a);
+        init(&env, &client_b, &owner_b);
+        env.mock_all_auths();
+
+        env.ledger().set_timestamp(1_000);
+
+        let signing_key = SigningKey::generate(&mut OsRng);
+        let session_pk = BytesN::from_array(&env, &signing_key.verifying_key().to_bytes());
+        let expires_at = env.ledger().timestamp() + 10_000;
+        let mut permissions = Vec::new(&env);
+        permissions.push_back(PERMISSION_EXECUTE);
+
+        client_a.add_session_key(
+            &session_pk,
+            &expires_at,
+            &permissions,
+            &None,
+            &None,
+            &None,
+            &0u64,
+        );
+        client_b.add_session_key(
+            &session_pk,
+            &expires_at,
+            &permissions,
+            &None,
+            &None,
+            &None,
+            &0u64,
+        );
+
+        let callee_id = env.register_contract(None, AncoreAccount);
+        let function = soroban_sdk::symbol_short!("get_nonce");
+        let args = Vec::new(&env);
+
+        // Signature built for account A (payload bound to contract_a address).
+        let (sig, payload) = sign_payload(&env, &signing_key, &callee_id, &function, &args, 0);
+
+        // Account A accepts it.
+        let ok = client_a.try_execute(
+            &CallerIdentity::SessionKey(session_pk.clone()),
+            &callee_id,
+            &function,
+            &args,
+            &0u64,
+            &Some(session_pk.clone()),
+            &Some(sig.clone()),
+            &Some(payload.clone()),
+        );
+        assert!(ok.is_ok());
+
+        // Account B must reject the same signature/payload.
+        let rejected = client_b.try_execute(
+            &CallerIdentity::SessionKey(session_pk.clone()),
+            &callee_id,
+            &function,
+            &args,
+            &0u64,
+            &Some(session_pk),
+            &Some(sig),
+            &Some(payload),
+        );
+        assert_eq!(rejected, Err(Ok(ContractError::SignaturePayloadMismatch)));
+        assert_eq!(client_b.get_nonce(), 0);
+    }
+
+    #[test]
     fn test_add_and_remove_owner() {
         let env = Env::default();
         let contract_id = env.register_contract(None, AncoreAccount);
@@ -3290,6 +3677,74 @@ mod test {
 
         let result = client.try_set_threshold(&signers, &1);
         assert!(matches!(result, Err(Ok(ContractError::NotInitialized))));
+    }
+
+    #[test]
+    fn test_add_owner_rejects_existing_owner() {
+        let env = Env::default();
+        let contract_id = env.register_contract(None, AncoreAccount);
+        let client = AncoreAccountClient::new(&env, &contract_id);
+
+        let owner = Address::generate(&env);
+        init(&env, &client, &owner);
+        env.mock_all_auths();
+
+        let owner2 = Address::generate(&env);
+        let mut owners = Vec::new(&env);
+        owners.push_back(owner.clone());
+        owners.push_back(owner2.clone());
+        client.initialize_multi_owner(&owners, &1);
+
+        let mut signers = Vec::new(&env);
+        signers.push_back(owner.clone());
+
+        let result = client.try_add_owner(&signers, &owner2);
+        assert_eq!(result, Err(Ok(ContractError::OwnerAlreadyExists)));
+    }
+
+    #[test]
+    fn test_remove_owner_rejects_unknown_owner() {
+        let env = Env::default();
+        let contract_id = env.register_contract(None, AncoreAccount);
+        let client = AncoreAccountClient::new(&env, &contract_id);
+
+        let owner = Address::generate(&env);
+        init(&env, &client, &owner);
+        env.mock_all_auths();
+
+        let owner2 = Address::generate(&env);
+        let mut owners = Vec::new(&env);
+        owners.push_back(owner.clone());
+        owners.push_back(owner2.clone());
+        client.initialize_multi_owner(&owners, &1);
+
+        let mut signers = Vec::new(&env);
+        signers.push_back(owner.clone());
+
+        let unknown = Address::generate(&env);
+        let result = client.try_remove_owner(&signers, &unknown);
+        assert_eq!(result, Err(Ok(ContractError::OwnerNotFound)));
+    }
+
+    #[test]
+    fn test_remove_owner_rejects_last_owner() {
+        let env = Env::default();
+        let contract_id = env.register_contract(None, AncoreAccount);
+        let client = AncoreAccountClient::new(&env, &contract_id);
+
+        let owner = Address::generate(&env);
+        init(&env, &client, &owner);
+        env.mock_all_auths();
+
+        let mut owners = Vec::new(&env);
+        owners.push_back(owner.clone());
+        client.initialize_multi_owner(&owners, &1);
+
+        let mut signers = Vec::new(&env);
+        signers.push_back(owner.clone());
+
+        let result = client.try_remove_owner(&signers, &owner);
+        assert_eq!(result, Err(Ok(ContractError::LastOwner)));
     }
 
     #[test]

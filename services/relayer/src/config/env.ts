@@ -24,8 +24,47 @@ import { DEFAULT_SOROBAN_RPC_URLS, NETWORK_PASSPHRASES } from '@ancore/wallet-sh
 // ── Defaults ─────────────────────────────────────────────────────────────────
 
 export const DEFAULT_PORT = 3000;
+<<<<<<< HEAD
+
+export type StellarNetworkName = 'testnet' | 'mainnet' | 'futurenet' | 'local';
+
+export interface StellarNetworkPreset {
+  rpcUrl: string;
+  networkPassphrase: string;
+}
+
+/**
+ * Canonical RPC URL and passphrase for each supported `STELLAR_NETWORK` preset.
+ * Both the session-key lookup path and the transaction submitter derive their
+ * network configuration from here so the two can never disagree.
+ */
+export const STELLAR_NETWORK_PRESETS: Record<StellarNetworkName, StellarNetworkPreset> = {
+  testnet: {
+    rpcUrl: 'https://soroban-testnet.stellar.org',
+    networkPassphrase: 'Test SDF Network ; September 2015',
+  },
+  mainnet: {
+    rpcUrl: 'https://soroban-mainnet.stellar.org',
+    networkPassphrase: 'Public Global Stellar Network ; September 2015',
+  },
+  futurenet: {
+    rpcUrl: 'https://rpc-futurenet.stellar.org',
+    networkPassphrase: 'Test SDF Future Network ; October 2022',
+  },
+  local: {
+    rpcUrl: 'http://localhost:8000/soroban/rpc',
+    networkPassphrase: 'Standalone Network ; February 2017',
+  },
+};
+
+export const DEFAULT_STELLAR_NETWORK: StellarNetworkName = 'testnet';
+export const DEFAULT_RPC_URL = STELLAR_NETWORK_PRESETS[DEFAULT_STELLAR_NETWORK].rpcUrl;
+export const DEFAULT_NETWORK_PASSPHRASE =
+  STELLAR_NETWORK_PRESETS[DEFAULT_STELLAR_NETWORK].networkPassphrase;
+=======
 export const DEFAULT_RPC_URL = DEFAULT_SOROBAN_RPC_URLS.testnet;
 export const DEFAULT_NETWORK_PASSPHRASE = NETWORK_PASSPHRASES.testnet;
+>>>>>>> origin/main
 export const DEFAULT_RELAY_RATE_LIMIT_MAX = 50;
 export const DEFAULT_STATUS_RATE_LIMIT_MAX = 200;
 export const DEFAULT_RELAY_RATE_LIMIT_RPM = 30;
@@ -90,6 +129,12 @@ const optionalUrlString = z.preprocess(
   z.string().url('must be a valid URL (include http:// or https://)').optional()
 );
 
+/** A URL that is only defaulted when the variable is unset (no static default). */
+const optionalUrlString = z.preprocess(
+  emptyToUndefined,
+  z.string().url('must be a valid URL (include http:// or https://)').optional()
+);
+
 // ── Schema ───────────────────────────────────────────────────────────────────
 
 export const relayerEnvSchema = z
@@ -124,19 +169,25 @@ export const relayerEnvSchema = z
       ),
 
     // Stellar network
-    /** Network preset used by the transaction submitter. */
+    /** Network preset; selects the default RPC URL and passphrase for all paths. */
     STELLAR_NETWORK: z.preprocess(
       emptyToUndefined,
-      z.enum(['testnet', 'mainnet', 'futurenet', 'local']).default('testnet')
+      z.enum(['testnet', 'mainnet', 'futurenet', 'local']).default(DEFAULT_STELLAR_NETWORK)
     ),
-    /** Overrides the passphrase derived from `STELLAR_NETWORK`. */
+    /** Overrides the passphrase derived from `STELLAR_NETWORK`. Must match the preset. */
     STELLAR_NETWORK_PASSPHRASE: z.preprocess(
       emptyToUndefined,
       z.string().min(1, 'must not be empty').optional()
     ),
+<<<<<<< HEAD
+    /** Soroban RPC endpoint. Defaults to the RPC URL of `STELLAR_NETWORK`. */
+    RPC_URL: optionalUrlString,
+    /** Passphrase used for on-chain session-key lookups. Defaults to the passphrase of `STELLAR_NETWORK`. */
+=======
     /** Soroban RPC endpoint used for on-chain session-key lookups. Defaults to the network's RPC URL. */
     RPC_URL: optionalUrlString,
     /** Shared passphrase for session-key lookups and transaction submission. Defaults to the network passphrase. */
+>>>>>>> origin/main
     NETWORK_PASSPHRASE: z.preprocess(
       emptyToUndefined,
       z.string().min(1, 'must not be empty').optional()
@@ -189,14 +240,31 @@ export const relayerEnvSchema = z
     RELAYER_USE_MOCK_SUBMISSION: boolFlag(false),
   })
   .superRefine((env, ctx) => {
+<<<<<<< HEAD
+    const preset = STELLAR_NETWORK_PRESETS[env.STELLAR_NETWORK];
+    if (env.NETWORK_PASSPHRASE !== undefined && env.NETWORK_PASSPHRASE !== preset.networkPassphrase) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['NETWORK_PASSPHRASE'],
+        message: `does not match STELLAR_NETWORK "${env.STELLAR_NETWORK}" (expected "${preset.networkPassphrase}")`,
+      });
+    }
+    if (
+      env.STELLAR_NETWORK_PASSPHRASE !== undefined &&
+      env.STELLAR_NETWORK_PASSPHRASE !== preset.networkPassphrase
+=======
     const canonicalPassphrase = NETWORK_PASSPHRASES[env.STELLAR_NETWORK];
     if (
       env.STELLAR_NETWORK_PASSPHRASE !== undefined &&
       env.STELLAR_NETWORK_PASSPHRASE !== canonicalPassphrase
+>>>>>>> origin/main
     ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['STELLAR_NETWORK_PASSPHRASE'],
+<<<<<<< HEAD
+        message: `does not match STELLAR_NETWORK "${env.STELLAR_NETWORK}" (expected "${preset.networkPassphrase}")`,
+=======
         message: `must match the passphrase for STELLAR_NETWORK "${env.STELLAR_NETWORK}"`,
       });
     }
@@ -206,6 +274,7 @@ export const relayerEnvSchema = z
         code: z.ZodIssueCode.custom,
         path: ['NETWORK_PASSPHRASE'],
         message: `must match the passphrase for STELLAR_NETWORK "${env.STELLAR_NETWORK}"`,
+>>>>>>> origin/main
       });
     }
     if (env.NODE_ENV === 'production' && env.RELAYER_USE_MOCK_SUBMISSION) {
@@ -236,6 +305,30 @@ export const relayerEnvSchema = z
   }));
 
 export type RelayerEnv = z.infer<typeof relayerEnvSchema>;
+
+/** Resolved Stellar network configuration shared by all relayer paths. */
+export interface StellarNetworkConfig {
+  network: StellarNetworkName;
+  rpcUrl: string;
+  networkPassphrase: string;
+}
+
+/**
+ * Derives the effective network configuration from a validated env object.
+ * `RPC_URL` and `NETWORK_PASSPHRASE` fall back to the `STELLAR_NETWORK` preset
+ * when unset, so session-key checks and submission always agree.
+ */
+export function resolveStellarNetworkConfig(
+  env: Pick<RelayerEnv, 'STELLAR_NETWORK' | 'RPC_URL' | 'NETWORK_PASSPHRASE' | 'STELLAR_NETWORK_PASSPHRASE'>
+): StellarNetworkConfig {
+  const preset = STELLAR_NETWORK_PRESETS[env.STELLAR_NETWORK];
+  return {
+    network: env.STELLAR_NETWORK,
+    rpcUrl: env.RPC_URL ?? preset.rpcUrl,
+    networkPassphrase:
+      env.NETWORK_PASSPHRASE ?? env.STELLAR_NETWORK_PASSPHRASE ?? preset.networkPassphrase,
+  };
+}
 
 // ── Parsing ──────────────────────────────────────────────────────────────────
 
@@ -279,7 +372,13 @@ export function parseEnv(source: NodeJS.ProcessEnv = process.env): RelayerEnv {
     throw new EnvValidationError(formatIssues(result.error));
   }
 
-  return result.data;
+  const data = result.data;
+  const preset = STELLAR_NETWORK_PRESETS[data.STELLAR_NETWORK];
+  return {
+    ...data,
+    RPC_URL: data.RPC_URL ?? preset.rpcUrl,
+    NETWORK_PASSPHRASE: data.NETWORK_PASSPHRASE ?? preset.networkPassphrase,
+  };
 }
 
 let cachedEnv: RelayerEnv | null = null;
