@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ScheduledTransfer, ScheduledTransferExecutionLog } from '@ancore/types';
 
@@ -89,5 +89,38 @@ describe('useScheduledTransfers', () => {
     expect(createSchedulerClient).toHaveBeenCalled();
     const options = vi.mocked(createSchedulerClient).mock.calls[0][0];
     expect(() => options?.getAuthToken?.()).toThrow(AuthRequiredError);
+  });
+
+  it('rejects a start time in the past before calling the scheduler client', async () => {
+    const client = {
+      createScheduledTransfer: vi.fn(),
+      listScheduledTransfers: vi.fn().mockResolvedValue([]),
+      getScheduledTransfer: vi.fn(),
+      pauseScheduledTransfer: vi.fn(),
+      cancelScheduledTransfer: vi.fn(),
+      listExecutions: vi.fn().mockResolvedValue([]),
+    };
+
+    const { useScheduledTransfers } = await import('../useScheduledTransfers');
+    const { result } = renderHook(() =>
+      useScheduledTransfers({ client, refreshIntervalMs: 60_000 })
+    );
+    await waitFor(() => {
+      expect(result.current.loading).toBe(false);
+    });
+
+    await act(async () => {
+      await expect(
+        result.current.createTransfer({
+          to: 'GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB',
+          amount: '5',
+          frequency: 'once',
+          startAt: '2000-01-01T00:00',
+        })
+      ).rejects.toThrow('Start time must be in the future');
+    });
+
+    expect(client.createScheduledTransfer).not.toHaveBeenCalled();
+    expect(result.current.error).toBe('Start time must be in the future');
   });
 });

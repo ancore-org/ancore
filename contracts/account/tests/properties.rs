@@ -8,8 +8,73 @@ use ancore_account::validation::{
     validate_permissions, validate_spend_policy, SpendCheckInput, PERMISSION_EXECUTE,
     PERMISSION_INVOKE_CONTRACT, PERMISSION_SEND_PAYMENT,
 };
-use ancore_account::ContractError;
+use ancore_account::{AncoreAccount, AncoreAccountClient, ContractError};
 use proptest::prelude::*;
+use soroban_sdk::{
+    testutils::{Address as _, Ledger},
+    Address, BytesN, Env, Vec,
+};
+
+#[test]
+fn is_session_key_active_returns_false_for_unknown_key() {
+    let env = Env::default();
+    let contract_id = env.register_contract(None, AncoreAccount);
+    let client = AncoreAccountClient::new(&env, &contract_id);
+    env.mock_all_auths();
+    client.initialize(&Address::generate(&env));
+
+    let session_key = BytesN::from_array(&env, &[1; 32]);
+    assert!(!client.is_session_key_active(&session_key));
+}
+
+#[test]
+fn is_session_key_active_returns_true_before_expiry() {
+    let env = Env::default();
+    env.ledger().set_timestamp(1_000);
+    let contract_id = env.register_contract(None, AncoreAccount);
+    let client = AncoreAccountClient::new(&env, &contract_id);
+    env.mock_all_auths();
+    client.initialize(&Address::generate(&env));
+
+    let session_key = BytesN::from_array(&env, &[2; 32]);
+    let expires_at = 1_100_u64;
+    client.add_session_key(
+        &session_key,
+        &expires_at,
+        &Vec::new(&env),
+        &None,
+        &None,
+        &None,
+        &0_u64,
+    );
+
+    assert!(client.is_session_key_active(&session_key));
+}
+
+#[test]
+fn is_session_key_active_returns_false_at_expiry_boundary() {
+    let env = Env::default();
+    env.ledger().set_timestamp(1_000);
+    let contract_id = env.register_contract(None, AncoreAccount);
+    let client = AncoreAccountClient::new(&env, &contract_id);
+    env.mock_all_auths();
+    client.initialize(&Address::generate(&env));
+
+    let session_key = BytesN::from_array(&env, &[3; 32]);
+    let expires_at = 1_100_u64;
+    client.add_session_key(
+        &session_key,
+        &expires_at,
+        &Vec::new(&env),
+        &None,
+        &None,
+        &None,
+        &0_u64,
+    );
+    env.ledger().set_timestamp(expires_at);
+
+    assert!(!client.is_session_key_active(&session_key));
+}
 
 /// Same check `execute` uses before it increments the nonce.
 /// A mismatch is `InvalidNonce` (#4), which the Soroban client surfaces as a panic.

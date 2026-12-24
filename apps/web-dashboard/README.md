@@ -32,6 +32,7 @@ will throw a descriptive error in development so misconfiguration is immediately
 | --------------------------- | -------- | ---------------------------------------------------------------------------- |
 | `VITE_RELAYER_URL`          | Yes      | Base URL for the Ancore relayer service                                      |
 | `VITE_INDEXER_BASE_URL`     | Yes      | Base URL for the Ancore indexer service                                      |
+| `VITE_STELLAR_NETWORK`      | Yes      | Stellar network: `testnet`, `futurenet`, or `mainnet`; sets the header badge and default Horizon URL |
 | `VITE_STATEMENT_PDF_EXPORT` | No       | Set to `"true"` to enable PDF export on Statements page (default: `"false"`) |
 
 ## Statement Export

@@ -133,6 +133,7 @@ describe('contactsIO (#1453, #1455)', () => {
         imported: 2,
         updated: 0,
         skipped: 0,
+        conflicts: 0,
         total: 2,
       });
 
@@ -153,16 +154,34 @@ describe('contactsIO (#1453, #1455)', () => {
       });
 
       const stats = importContacts(input, { mode: 'merge' });
+<<<<<<< HEAD
       expect(stats.updated).toBe(0);
       expect(stats.imported).toBe(0);
       expect(stats.conflicts).toBe(1);
 
       const alice = useContactsStore.getState().contacts.find((c) => c.alias === 'Alice');
+=======
+      expect(stats).toEqual({
+        imported: 0,
+        updated: 0,
+        skipped: 0,
+        conflicts: 1,
+        total: 1,
+      });
+
+      const contacts = useContactsStore.getState().contacts;
+      expect(contacts).toHaveLength(1);
+      const alice = contacts.find((c) => c.alias === 'Alice');
+>>>>>>> origin/main
       expect(alice?.address).toBe(ADDR_1);
       expect(alice?.isFavorite).toBe(false);
     });
 
+<<<<<<< HEAD
     it('overwrites the stored address for a matching alias in replace mode', () => {
+=======
+    it('updates the favorite flag for the same address in merge mode', () => {
+>>>>>>> origin/main
       useContactsStore.getState().addContact({
         alias: 'Alice',
         address: ADDR_1,
@@ -170,14 +189,28 @@ describe('contactsIO (#1453, #1455)', () => {
       });
 
       const input = JSON.stringify({
+<<<<<<< HEAD
         contacts: [{ alias: 'Alice', address: ADDR_3, isFavorite: true }],
       });
 
       const stats = importContacts(input, { mode: 'replace' });
       expect(stats.imported).toBe(1);
+=======
+        contacts: [{ alias: 'Alice', address: ADDR_1, isFavorite: true }],
+      });
+
+      const stats = importContacts(input, { mode: 'merge' });
+      expect(stats).toEqual({
+        imported: 0,
+        updated: 1,
+        skipped: 0,
+        conflicts: 0,
+        total: 1,
+      });
+>>>>>>> origin/main
 
       const alice = useContactsStore.getState().contacts.find((c) => c.alias === 'Alice');
-      expect(alice?.address).toBe(ADDR_3);
+      expect(alice?.address).toBe(ADDR_1);
       expect(alice?.isFavorite).toBe(true);
     });
 
@@ -196,6 +229,7 @@ describe('contactsIO (#1453, #1455)', () => {
       expect(stats.skipped).toBe(1);
       expect(stats.imported).toBe(0);
       expect(stats.updated).toBe(0);
+      expect(stats.conflicts).toBe(0);
     });
 
     it('replaces all contacts when replace mode is selected', () => {
@@ -218,6 +252,30 @@ describe('contactsIO (#1453, #1455)', () => {
       expect(contacts).toHaveLength(2);
       expect(contacts.some((c) => c.alias === 'OldContact')).toBe(false);
       expect(contacts.some((c) => c.alias === 'NewContact1')).toBe(true);
+    });
+
+    it('replaces an existing alias with the incoming address in replace mode', () => {
+      useContactsStore.getState().addContact({
+        alias: 'Alice',
+        address: ADDR_1,
+      });
+
+      const input = JSON.stringify({
+        contacts: [{ alias: 'Alice', address: ADDR_3, isFavorite: true }],
+      });
+
+      const stats = importContacts(input, { mode: 'replace' });
+      expect(stats).toEqual({
+        imported: 1,
+        updated: 0,
+        skipped: 0,
+        conflicts: 0,
+        total: 1,
+      });
+
+      const alice = useContactsStore.getState().contacts.find((c) => c.alias === 'Alice');
+      expect(alice?.address).toBe(ADDR_3);
+      expect(alice?.isFavorite).toBe(true);
     });
 
     it('performs clean export and import round-trip', () => {

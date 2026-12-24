@@ -449,13 +449,13 @@ rollback_check() {
   log "Verifying rollback capability for: ${rotation_type}"
   
   # Check if backup exists
-  check_backup_exists "${rotation_type}"
+  check_backup_exists "${rotation_type}" || return 1
   
   # Verify rollback procedure
-  verify_rollback_procedure "${rotation_type}"
+  verify_rollback_procedure "${rotation_type}" || return 1
   
   # Test rollback in dry-run mode
-  test_rollback_dry_run "${rotation_type}"
+  test_rollback_dry_run "${rotation_type}" || return 1
   
   success "Rollback verification completed"
 }
@@ -465,30 +465,60 @@ check_backup_exists() {
   
   log "Checking if backup exists..."
   
-  local backup_dir="/tmp/key-rotation-backups"
+  local backup_dir="${BACKUP_DIR:-/tmp/key-rotation-backups}"
   local backup_file="${backup_dir}/${rotation_type}-backup.yaml"
   
-  if [[ -f "${backup_file}" ]]; then
+  if [[ -s "${backup_file}" ]]; then
     success "Backup found: ${backup_file}"
   else
     warn "Backup not found: ${backup_file}"
     log "Creating backup now..."
     
-    mkdir -p "${backup_dir}"
-    
+    local secret_name=""
     case "${rotation_type}" in
       relayer-signing-key)
-        kubectl get secret relayer-signing-key -n "${NAMESPACE}" -o yaml > "${backup_file}" 2>/dev/null || true
+        secret_name="relayer-signing-key"
         ;;
       api-token)
-        kubectl get secret relayer-api-token -n "${NAMESPACE}" -o yaml > "${backup_file}" 2>/dev/null || true
+        secret_name="relayer-api-token"
         ;;
       database-credentials)
-        kubectl get secret database-credentials -n "${NAMESPACE}" -o yaml > "${backup_file}" 2>/dev/null || true
+        secret_name="database-credentials"
+        ;;
+      *)
+        error "Unsupported rotation type for backup: ${rotation_type}"
+        return 1
         ;;
     esac
     
-    if [[ -f "${backup_file}" ]]; then
+    local old_umask
+    old_umask="$(umask)"
+    umask 077
+    
+    mkdir -p -m 700 "${backup_dir}"
+    
+    local tmp_file
+    tmp_file="$(mktemp "${backup_dir}/${rotation_type}-backup.XXXXXX")"
+    
+    if ! kubectl get secret "${secret_name}" -n "${NAMESPACE}" -o yaml > "${tmp_file}" 2>/dev/null; then
+      rm -f "${tmp_file}"
+      umask "${old_umask}"
+      error "Failed to create backup: kubectl failed to fetch secret ${secret_name}"
+      return 1
+    fi
+    
+    if [[ ! -s "${tmp_file}" ]]; then
+      rm -f "${tmp_file}"
+      umask "${old_umask}"
+      error "Failed to create backup: secret ${secret_name} backup was empty"
+      return 1
+    fi
+    
+    chmod 600 "${tmp_file}"
+    mv -f "${tmp_file}" "${backup_file}"
+    umask "${old_umask}"
+    
+    if [[ -s "${backup_file}" ]]; then
       success "Backup created: ${backup_file}"
     else
       error "Failed to create backup"

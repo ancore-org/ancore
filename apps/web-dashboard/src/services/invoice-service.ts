@@ -12,7 +12,11 @@ import type { Invoice, CreateInvoiceInput } from '@ancore/types';
 // Module-level singleton (re-created on token change via `configure`)
 // ---------------------------------------------------------------------------
 
-let _client = new InvoiceClient();
+let _client = new InvoiceClient({
+  getAuthToken: () => {
+    throw new Error('Invoice service must be configured with an authenticated session.');
+  },
+});
 
 export function configureInvoiceService(opts: { getAuthToken: () => string | Promise<string> }) {
   _client = new InvoiceClient({ getAuthToken: opts.getAuthToken });

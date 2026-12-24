@@ -68,6 +68,10 @@ export class BiometricLockoutManager {
     return false;
   }
 
+  isTemporarilyLocked(): boolean {
+    return this.state.lockedUntil !== null && Date.now() < this.state.lockedUntil;
+  }
+
   remainingLockoutMs(): number {
     if (!this.state.lockedUntil) return 0;
     return Math.max(0, this.state.lockedUntil - Date.now());
@@ -79,6 +83,10 @@ export class BiometricLockoutManager {
 
   // Failure Recording
   async recordFailure(reason: BiometricFailureReason): Promise<BiometricLockoutState> {
+    if (this.isTimedLockoutExpired()) {
+      await this.clearTimedLockout();
+    }
+
     if (reason === 'LOCKOUT_PERMANENT') {
       return this.setPermanentLockout(reason);
     }
@@ -155,11 +163,7 @@ export class BiometricLockoutManager {
   }
 
   private isTimedLockoutExpired(): boolean {
-    return (
-      this.state.lockedUntil !== null &&
-      !this.state.permanentlyLocked &&
-      Date.now() >= this.state.lockedUntil
-    );
+    return this.state.lockedUntil !== null && Date.now() >= this.state.lockedUntil;
   }
 
   private async persist(): Promise<void> {
