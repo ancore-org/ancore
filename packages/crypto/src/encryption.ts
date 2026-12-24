@@ -1,17 +1,28 @@
 /* eslint-disable no-undef */
 import { toBase64, fromBase64 } from './signature-format';
 
-const PBKDF2_ITERATIONS = 100000;
-const MAX_PBKDF2_ITERATIONS = 600000;
+const VERSION_1 = 1;
+const VERSION_2 = 2;
+const CURRENT_VERSION = VERSION_2;
+
+/** Legacy v1 PBKDF2 iteration floor (retained for decrypting existing v1 payloads). */
+export const PBKDF2_ITERATIONS_V1 = 100_000;
+/** Default PBKDF2 iteration count for v2 payloads (OWASP PBKDF2-HMAC-SHA256 guidance). */
+export const PBKDF2_ITERATIONS_V2 = 600_000;
+const MAX_PBKDF2_ITERATIONS = 1_000_000;
 const SALT_LENGTH = 16;
 const IV_LENGTH = 12;
 const AES_KEY_LENGTH = 256;
-const VERSION = 1;
 const DECRYPT_FAILURE_MESSAGE = 'Invalid password or corrupted encrypted payload.';
 
 // Supported encryption payload versions
-const SUPPORTED_VERSIONS = [1] as const;
+const SUPPORTED_VERSIONS = [VERSION_1, VERSION_2] as const;
 type SupportedVersion = (typeof SUPPORTED_VERSIONS)[number];
+
+const MIN_PBKDF2_ITERATIONS_BY_VERSION: Record<SupportedVersion, number> = {
+  [VERSION_1]: PBKDF2_ITERATIONS_V1,
+  [VERSION_2]: PBKDF2_ITERATIONS_V2,
+};
 
 // Error classes for better error handling
 export class UnsupportedVersionError extends Error {
@@ -120,18 +131,21 @@ function validateEncryptedPayload(payload: unknown): EncryptedSecretKeyPayload {
     throw new InvalidPayloadError('Payload ciphertext must be a non-empty string');
   }
 
+  const version = record.version as SupportedVersion;
+  const minIterations = MIN_PBKDF2_ITERATIONS_BY_VERSION[version];
+
   if (
     !Number.isSafeInteger(record.iterations) ||
-    (record.iterations as number) < PBKDF2_ITERATIONS ||
+    (record.iterations as number) < minIterations ||
     (record.iterations as number) > MAX_PBKDF2_ITERATIONS
   ) {
     throw new InvalidPayloadError(
-      `Payload iterations must be a safe integer between ${PBKDF2_ITERATIONS} and ${MAX_PBKDF2_ITERATIONS}`
+      `Payload iterations must be a safe integer between ${minIterations} and ${MAX_PBKDF2_ITERATIONS}`
     );
   }
 
   return {
-    version: record.version as SupportedVersion,
+    version,
     iterations: record.iterations as number,
     salt: record.salt,
     iv: record.iv,
@@ -153,7 +167,7 @@ export async function encryptSecretKey(
   const cryptoApi = getCrypto();
   const salt = cryptoApi.getRandomValues(new Uint8Array(SALT_LENGTH));
   const iv = cryptoApi.getRandomValues(new Uint8Array(IV_LENGTH));
-  const encryptionKey = await deriveEncryptionKey(password, salt, PBKDF2_ITERATIONS);
+  const encryptionKey = await deriveEncryptionKey(password, salt, PBKDF2_ITERATIONS_V2);
 
   const ciphertext = await cryptoApi.subtle.encrypt(
     {
@@ -165,8 +179,8 @@ export async function encryptSecretKey(
   );
 
   return {
-    version: VERSION as SupportedVersion,
-    iterations: PBKDF2_ITERATIONS,
+    version: CURRENT_VERSION,
+    iterations: PBKDF2_ITERATIONS_V2,
     salt: toBase64(salt),
     iv: toBase64(iv),
     ciphertext: toBase64(new Uint8Array(ciphertext)),

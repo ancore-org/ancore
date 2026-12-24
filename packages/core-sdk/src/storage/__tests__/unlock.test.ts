@@ -13,6 +13,11 @@ if (!globalThis.atob) {
 
 import { InvalidPasswordError } from '../../errors';
 import { SecureStorageManager } from '../secure-storage-manager';
+import {
+  ENCRYPTION_PAYLOAD_VERSION_V2,
+  PBKDF2_ITERATIONS_V1,
+  PBKDF2_ITERATIONS_V2,
+} from '../encryption-primitives';
 import { StorageAdapter } from '../types';
 
 class MockStorageAdapter implements StorageAdapter {
@@ -470,6 +475,21 @@ describe('SecureStorageManager - Verification Payload', () => {
       const result = await verifyPassword();
 
       expect(result).toBe(false);
+      expect(manager.isUnlocked).toBe(false);
+    });
+
+    it('leaves vault locked when salt exists without verification payload (#1802)', async () => {
+      const masterSalt = new Uint8Array(16);
+      globalThis.crypto.getRandomValues(masterSalt);
+      await storage.set('master_salt', Buffer.from(masterSalt).toString('base64'));
+
+      const result = await manager.unlock('any-password');
+
+      expect(result).toBe(false);
+      expect(manager.isUnlocked).toBe(false);
+      await expect(manager.saveItem('test-key', { secret: 'nope' })).rejects.toThrow(
+        'Storage manager is locked'
+      );
     });
 
     it('should leave the manager locked when unlock has no verification payload', async () => {
@@ -1149,7 +1169,7 @@ describe('SecureStorageManager - Backward Compatibility (Task 7.1)', () => {
   });
 
   describe('EncryptedPayload structure preservation', () => {
-    it('should maintain EncryptedPayload structure with iv, salt, and data fields', async () => {
+    it('maintains EncryptedPayload fields (version, iterations, iv, salt, data)', async () => {
       const password = 'test-password';
       const accountData = { privateKey: '0xSECRET' };
 
@@ -1158,14 +1178,21 @@ describe('SecureStorageManager - Backward Compatibility (Task 7.1)', () => {
 
       const storedPayload = await storage.get('account');
 
-      // Verify structure has exactly three fields
+      // Verify structure has version, iterations, iv, salt, and data fields
       const keys = Object.keys(storedPayload);
-      expect(keys.length).toBe(3);
+      expect(keys.length).toBe(5);
+      expect(keys).toContain('version');
+      expect(keys).toContain('iterations');
       expect(keys).toContain('iv');
       expect(keys).toContain('salt');
       expect(keys).toContain('data');
 
-      // Verify all fields are strings (base64)
+      // Verify version and iterations metadata
+      expect(storedPayload.version).toBe(ENCRYPTION_PAYLOAD_VERSION_V2);
+      expect(storedPayload.iterations).toBe(PBKDF2_ITERATIONS_V2);
+      expect(storedPayload.iterations).toBeGreaterThanOrEqual(600000);
+
+      // Verify crypto fields are strings (base64)
       expect(typeof storedPayload.iv).toBe('string');
       expect(typeof storedPayload.salt).toBe('string');
       expect(typeof storedPayload.data).toBe('string');
@@ -1261,8 +1288,8 @@ describe('SecureStorageManager - Backward Compatibility (Task 7.1)', () => {
 
       // Verify both payloads have the same structure
       expect(Object.keys(payload1).sort()).toEqual(Object.keys(payload2).sort());
-      expect(Object.keys(payload1).sort()).toEqual(['data', 'iv', 'salt']);
-      expect(Object.keys(payload2).sort()).toEqual(['data', 'iv', 'salt']);
+      expect(Object.keys(payload1).sort()).toEqual(['data', 'iterations', 'iv', 'salt', 'version']);
+      expect(Object.keys(payload2).sort()).toEqual(['data', 'iterations', 'iv', 'salt', 'version']);
     });
 
     it('should verify all base64 fields are properly encoded', async () => {
@@ -1417,6 +1444,80 @@ describe('SecureStorageManager - Backward Compatibility (Task 7.1)', () => {
 
       // Verify structure is the same
       expect(Object.keys(newPayload).sort()).toEqual(Object.keys(oldPayload1).sort());
+    });
+
+    it('unlocks and decrypts legacy v1 vaults with 100000 iterations (#1804)', async () => {
+      const password = 'legacy-vault-password';
+      const legacyAccount = { privateKey: '0xLEGACY_V1_SECRET' };
+      const masterSalt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+
+      // Derive v1 master key using PBKDF2_ITERATIONS_V1
+      const passwordKey = await globalThis.crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(password),
+        { name: 'PBKDF2' },
+        false,
+        ['deriveBits']
+      );
+      const keyMaterial = await globalThis.crypto.subtle.deriveBits(
+        { name: 'PBKDF2', salt: masterSalt, iterations: PBKDF2_ITERATIONS_V1, hash: 'SHA-256' },
+        passwordKey,
+        256
+      );
+      const v1BaseKey = await globalThis.crypto.subtle.importKey(
+        'raw',
+        keyMaterial,
+        { name: 'PBKDF2' },
+        false,
+        ['deriveKey']
+      );
+
+      const encryptV1 = async (plaintext: string) => {
+        const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+        const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+        const aesKey = await globalThis.crypto.subtle.deriveKey(
+          { name: 'PBKDF2', salt, iterations: PBKDF2_ITERATIONS_V1, hash: 'SHA-256' },
+          v1BaseKey,
+          { name: 'AES-GCM', length: 256 },
+          false,
+          ['encrypt']
+        );
+        const ciphertext = await globalThis.crypto.subtle.encrypt(
+          { name: 'AES-GCM', iv },
+          aesKey,
+          new TextEncoder().encode(plaintext)
+        );
+        return {
+          salt: Buffer.from(salt).toString('base64'),
+          iv: Buffer.from(iv).toString('base64'),
+          data: Buffer.from(ciphertext).toString('base64'),
+        };
+      };
+
+      await storage.set(
+        'verification_payload',
+        await encryptV1(JSON.stringify({ marker: 'KIRO_VERIFICATION_V1', timestamp: Date.now() }))
+      );
+      await storage.set('account', await encryptV1(JSON.stringify(legacyAccount)));
+      await storage.set('master_salt', Buffer.from(masterSalt).toString('base64'));
+
+      // Unlocking the legacy v1 vault should succeed and decrypt the v1 account
+      const unlocked = await manager.unlock(password);
+      expect(unlocked).toBe(true);
+      expect(manager.isUnlocked).toBe(true);
+      await expect(manager.getAccount()).resolves.toEqual(legacyAccount);
+
+      // Saving a new item writes a v2 payload while preserving readability of both v1 and v2 items
+      await manager.saveItem('newItem', { upgraded: true });
+      const newItemPayload = await storage.get('newItem');
+      expect(newItemPayload.version).toBe(ENCRYPTION_PAYLOAD_VERSION_V2);
+      expect(newItemPayload.iterations).toBe(PBKDF2_ITERATIONS_V2);
+
+      manager.lock();
+      const reopened = new SecureStorageManager(storage);
+      await expect(reopened.unlock(password)).resolves.toBe(true);
+      await expect(reopened.getAccount()).resolves.toEqual(legacyAccount);
+      await expect(reopened.getItem('newItem')).resolves.toEqual({ upgraded: true });
     });
   });
 });

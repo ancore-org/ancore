@@ -53,6 +53,13 @@ describe('wallet-shared / networks (#1450, #1452)', () => {
     );
   });
 
+  it('rejects Object.prototype property names in getNetworkConfig (#1809)', () => {
+    expect(() => getNetworkConfig('constructor' as never)).toThrow('Unknown network: constructor');
+    expect(() => getNetworkConfig('toString' as never)).toThrow('Unknown network: toString');
+    expect(() => getNetworkConfig('valueOf' as never)).toThrow('Unknown network: valueOf');
+    expect(() => getNetworkConfig('__proto__' as never)).toThrow('Unknown network: __proto__');
+  });
+
   it('resolves endpoints via resolveNetworkEndpoint with override support', () => {
     // Default resolution
     expect(resolveNetworkEndpoint('mainnet', 'horizon')).toBe('https://horizon.stellar.org');
@@ -62,12 +69,30 @@ describe('wallet-shared / networks (#1450, #1452)', () => {
     );
     expect(resolveNetworkEndpoint('testnet', 'rpc')).toBe('https://soroban-testnet.stellar.org');
 
-    // Override resolution
+    // Override resolution (https and http)
     const customRpc = 'https://custom-rpc.example.com';
     expect(resolveNetworkEndpoint('testnet', 'rpc', customRpc)).toBe(customRpc);
 
     const customHorizon = 'https://custom-horizon.example.com';
     expect(resolveNetworkEndpoint('mainnet', 'horizon', customHorizon)).toBe(customHorizon);
+
+    const localHorizon = 'http://localhost:8000';
+    expect(resolveNetworkEndpoint('local', 'horizon', localHorizon)).toBe(localHorizon);
+  });
+
+  it('rejects non-http(s) and malformed override URLs in resolveNetworkEndpoint (#1809)', () => {
+    expect(() => resolveNetworkEndpoint('testnet', 'rpc', 'javascript:alert(1)')).toThrow(
+      'Unsupported network endpoint override URL: javascript:alert(1)'
+    );
+    expect(() => resolveNetworkEndpoint('testnet', 'horizon', 'file:///etc/passwd')).toThrow(
+      'Unsupported network endpoint override URL: file:///etc/passwd'
+    );
+    expect(() => resolveNetworkEndpoint('testnet', 'rpc', 'data:text/plain,hello')).toThrow(
+      'Unsupported network endpoint override URL: data:text/plain,hello'
+    );
+    expect(() => resolveNetworkEndpoint('testnet', 'rpc', 'not-a-valid-url')).toThrow(
+      'Invalid network endpoint override URL: not-a-valid-url'
+    );
   });
 
   it('rejects endpoint overrides that are not http or https URLs', () => {

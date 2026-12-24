@@ -11,7 +11,8 @@ describe('encryptSecretKey()/decryptSecretKey() round-trip', () => {
     const decrypted = await decryptSecretKey(encrypted, password);
 
     expect(decrypted).toBe(secretKey);
-    expect(encrypted.iterations).toBeGreaterThanOrEqual(100000);
+    expect(encrypted.version).toBe(2);
+    expect(encrypted.iterations).toBeGreaterThanOrEqual(600000);
     expect(encrypted.salt).toBeTruthy();
     expect(encrypted.iv).toBeTruthy();
     expect(encrypted.ciphertext).toBeTruthy();
@@ -50,7 +51,7 @@ describe('encryptSecretKey()/decryptSecretKey() round-trip', () => {
       decryptSecretKey(
         {
           ...encrypted,
-          version: 2,
+          version: 3,
         } as any,
         'Test-Password-Fixture-Delta!123'
       )
@@ -71,6 +72,6 @@ describe('encryptSecretKey()/decryptSecretKey() round-trip', () => {
         },
         'Test-Password-Fixture-Epsilon!123'
       )
-    ).rejects.toThrow('Payload iterations must be a safe integer between 100000 and 600000');
+    ).rejects.toThrow('Payload iterations must be a safe integer between 600000 and 1000000');
   });
 });

@@ -627,9 +627,9 @@ describe('backup', () => {
       await storage.set('account', accountData);
       const backup = await exportBackup(storage, 'password');
       if (!backup.account) throw new Error('Expected an encrypted account');
-      const { salt, iv, ciphertext } = backup.account;
+      const { salt, iv, ciphertext, version, iterations } = backup.account;
       const reorderedBackup = {
-        account: { ciphertext, iv, salt },
+        account: { ciphertext, iterations, iv, salt, version },
         metadata: backup.metadata,
         version: backup.version,
       };
