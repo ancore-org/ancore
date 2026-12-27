@@ -87,7 +87,7 @@ which owns the standard `OTEL_*` variables and must run before any other module 
 | --------------------- | ------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PORT`                | `3000`  | as needed    | HTTP listen port. Must be an integer in `1…65535`                                                                                                                |
 | `RELAYER_AUTH_SECRET` | _unset_ | **required** | Bearer token secret for protected `/relay` routes and `/metrics`. **When unset the service falls back to a stub auth service that accepts any non-empty token.** |
-| `ALLOWED_ORIGINS`     | `*`     | **set it**   | Comma-separated CORS allowlist, e.g. `http://localhost:5173,https://app.example.com`                                                                             |
+| `ALLOWED_ORIGINS`     | _unset_ | **required** | Comma-separated CORS allowlist, e.g. `http://localhost:5173,https://app.example.com`. When unset, only origins on this machine are allowed.                      |
 | `DATABASE_URL`        | _unset_ | **required** | PostgreSQL connection string for persistent storage (`PgJobQueue`, `PgIdempotencyStore`, `PgNonceStore`, `PgScheduledTransferStore`).                            |
 
 **Stellar network**
@@ -233,7 +233,9 @@ import type {
 const request: RelayExecuteRequest = {
   sessionKey: 'a'.repeat(64),
   operation: 'relay_execute',
-  parameters: {/* ... */},
+  parameters: {
+    /* ... */
+  },
   signature: 'b'.repeat(128),
   nonce: 1,
 };

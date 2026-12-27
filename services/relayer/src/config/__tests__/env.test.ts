@@ -11,6 +11,7 @@ import {
   DEFAULT_STATUS_RATE_LIMIT_MAX,
   EnvValidationError,
   getEnv,
+  LOCAL_ORIGIN_PATTERN,
   loadEnvOrExit,
   parseEnv,
   resetEnvCache,
@@ -37,7 +38,7 @@ describe('relayer env schema', () => {
       expect(env).toMatchObject({
         NODE_ENV: 'development',
         PORT: DEFAULT_PORT,
-        ALLOWED_ORIGINS: '*',
+        ALLOWED_ORIGINS: [LOCAL_ORIGIN_PATTERN],
         STELLAR_NETWORK: 'testnet',
         RPC_URL: DEFAULT_RPC_URL,
         NETWORK_PASSPHRASE: DEFAULT_NETWORK_PASSPHRASE,
@@ -63,7 +64,7 @@ describe('relayer env schema', () => {
 
       expect(env.PORT).toBe(DEFAULT_PORT);
       expect(env.RELAYER_AUTH_SECRET).toBeUndefined();
-      expect(env.ALLOWED_ORIGINS).toBe('*');
+      expect(env.ALLOWED_ORIGINS).toEqual([LOCAL_ORIGIN_PATTERN]);
       expect(env.RPC_URL).toBe(DEFAULT_RPC_URL);
       expect(env.RELAYER_USE_MOCK_SUBMISSION).toBe(false);
       expect(env.DATABASE_URL).toBeUndefined();
