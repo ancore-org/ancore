@@ -1,6 +1,6 @@
 import React from 'react';
 import { ShieldCheck, X, Globe } from 'lucide-react';
-import { sanitizeText, sanitizeUrl } from '@/utils/sanitize';
+import { sanitizeIconUrl, sanitizeText } from '@/utils/sanitize';
 
 export interface GrantAccessScreenProps {
   requestId?: string;
@@ -34,7 +34,7 @@ export function GrantAccessScreen({
   // Sanitize all untrusted incoming metadata
   const sanitizedName = sanitizeText(rawName);
   const sanitizedOrigin = sanitizeText(rawOrigin);
-  const sanitizedIcon = sanitizeUrl(rawIcon);
+  const sanitizedIcon = sanitizeIconUrl(rawIcon);
   const sanitizedDesc = sanitizeText(rawDesc);
 
   const [submitting, setSubmitting] = React.useState(false);

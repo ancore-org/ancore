@@ -45,6 +45,19 @@ describe('GrantAccessScreen', () => {
     expect(img).toBeNull();
   });
 
+  it('renders an embedded icon but never a remote one', () => {
+    const icon = 'data:image/png;base64,iVBORw0KGgo=';
+    const { container, rerender } = render(
+      <GrantAccessScreen requestId="req-1" dappName="App" iconUrl={icon} />
+    );
+    expect(container.querySelector('img')).toHaveAttribute('src', icon);
+
+    rerender(
+      <GrantAccessScreen requestId="req-1" dappName="App" iconUrl="https://dapp.example/icon.png" />
+    );
+    expect(container.querySelector('img')).toBeNull();
+  });
+
   it('invokes approve callback when Connect button is clicked', () => {
     const onApprove = vi.fn();
     render(
