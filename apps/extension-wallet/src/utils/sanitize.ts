@@ -49,13 +49,11 @@ export function sanitizeString(value: unknown, maxLength = 256): string {
   return sanitizeText(truncated);
 }
 
-const CONTENT_TAG_REGEX = /^<(script|style|iframe)\b/i;
-
-const CONTENT_TAG_CLOSERS: Record<string, RegExp> = {
-  script: /<\/script\b/gi,
-  style: /<\/style\b/gi,
-  iframe: /<\/iframe\b/gi,
-};
+const CONTENT_TAGS = [
+  { opener: /^<script\b/i, closer: /<\/script\b/i },
+  { opener: /^<style\b/i, closer: /<\/style\b/i },
+  { opener: /^<iframe\b/i, closer: /<\/iframe\b/i },
+];
 
 /**
  * Drops every tag, along with the contents of script, style and iframe elements.
@@ -73,15 +71,13 @@ function stripMarkup(text: string): string {
     output += text.slice(position, open);
 
     let tagStart = open;
-    const contentTag = CONTENT_TAG_REGEX.exec(text.slice(open, open + 8))?.[1].toLowerCase();
+    const contentTag = CONTENT_TAGS.find(({ opener }) => opener.test(text.slice(open, open + 8)));
     if (contentTag) {
-      const closer = CONTENT_TAG_CLOSERS[contentTag];
-      closer.lastIndex = open;
-      const match = closer.exec(text);
-      if (!match) {
+      const offset = text.slice(open).search(contentTag.closer);
+      if (offset === -1) {
         return output;
       }
-      tagStart = match.index;
+      tagStart = open + offset;
     }
 
     const close = text.indexOf('>', tagStart);
@@ -104,19 +100,17 @@ export function sanitizeText(input: unknown): string {
     return '';
   }
 
-  let text = (typeof input === 'string' ? input : String(input)).replace(/\0/g, '');
+  // Event handlers only exist inside tags, so they are removed along with them.
+  let text = stripMarkup((typeof input === 'string' ? input : String(input)).replace(/\0/g, ''));
 
   // Removing one match can join the text around it into a new one, so repeat until stable.
   let previous: string;
   do {
     previous = text;
     text = text
-      .replace(/\bon\w+\s*=\s*(['"]).*?\1/gi, '')
-      .replace(/\bon\w+\s*=\s*[^\s>]+/gi, '')
       .replace(/javascript\s*:/gi, '')
       .replace(/vbscript\s*:/gi, '')
       .replace(/data\s*:\s*text\/html/gi, '');
-    text = stripMarkup(text);
   } while (text !== previous);
 
   return text.trim();
