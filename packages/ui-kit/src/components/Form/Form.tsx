@@ -8,7 +8,7 @@ import {
   type SubmitHandler,
 } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { type ZodType } from 'zod';
+import { type ZodType, type ZodTypeDef } from 'zod';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -77,7 +77,7 @@ export interface FormProps<TData extends FieldValues = FieldValues> {
   /** Called with validated form data on submit */
   onSubmit: SubmitHandler<TData>;
   /** Zod schema used to build the resolver */
-  validationSchema?: ZodType<TData>;
+  validationSchema?: ZodType<TData, ZodTypeDef, unknown>;
   /** Default field values */
   defaultValues?: DefaultValues<TData>;
   children: React.ReactNode;
