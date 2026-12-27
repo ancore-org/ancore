@@ -24,6 +24,8 @@ import { DEFAULT_SOROBAN_RPC_URLS, NETWORK_PASSPHRASES } from '@ancore/wallet-sh
 // ── Defaults ─────────────────────────────────────────────────────────────────
 
 export const DEFAULT_PORT = 3000;
+/** Any port on this machine. Used when `ALLOWED_ORIGINS` is unset outside production. */
+export const LOCAL_ORIGIN_PATTERN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 export const DEFAULT_RPC_URL = DEFAULT_SOROBAN_RPC_URLS.testnet;
 export const DEFAULT_NETWORK_PASSPHRASE = NETWORK_PASSPHRASES.testnet;
 export const DEFAULT_RELAY_RATE_LIMIT_MAX = 50;
@@ -108,19 +110,19 @@ export const relayerEnvSchema = z
       z.string().min(1, 'must not be empty').optional()
     ),
     /**
-     * Comma-separated CORS allowlist. Unset means `'*'` (any origin), which is
-     * the express `cors` wildcard and must not be used in production.
+     * Comma-separated CORS allowlist. When unset, only local origins are allowed
+     * ({@link LOCAL_ORIGIN_PATTERN}). Production requires an explicit list.
      */
     ALLOWED_ORIGINS: rawString
-      .transform((raw): string[] | '*' => {
-        if (raw === undefined) return '*';
+      .transform((raw): string[] | undefined => {
+        if (raw === undefined) return undefined;
         return raw
           .split(',')
           .map((origin) => origin.trim())
           .filter((origin) => origin.length > 0);
       })
       .refine(
-        (value) => value === '*' || value.length > 0,
+        (value) => value === undefined || value.length > 0,
         'must list at least one origin, e.g. "http://localhost:5173,https://app.example.com"'
       ),
 
@@ -218,7 +220,7 @@ export const relayerEnvSchema = z
     }
     if (
       env.NODE_ENV === 'production' &&
-      (env.ALLOWED_ORIGINS === '*' || env.ALLOWED_ORIGINS.includes('*'))
+      (env.ALLOWED_ORIGINS === undefined || env.ALLOWED_ORIGINS.includes('*'))
     ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
@@ -229,6 +231,7 @@ export const relayerEnvSchema = z
   })
   .transform((env) => ({
     ...env,
+    ALLOWED_ORIGINS: env.ALLOWED_ORIGINS ?? [LOCAL_ORIGIN_PATTERN],
     RPC_URL: env.RPC_URL ?? DEFAULT_SOROBAN_RPC_URLS[env.STELLAR_NETWORK],
     NETWORK_PASSPHRASE:
       env.NETWORK_PASSPHRASE ??
