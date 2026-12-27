@@ -31,7 +31,7 @@ describe('SignTransactionApprovalScreen', () => {
     );
 
     // Assert that malicious markup is stripped from the rendered text
-    expect(screen.queryByText(/<script>/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/<script/i)).not.toBeInTheDocument();
     expect(screen.getByText('Sign')).toBeInTheDocument();
     expect(screen.getByText('Review')).toBeInTheDocument();
     expect(screen.getByText('Click here')).toBeInTheDocument();

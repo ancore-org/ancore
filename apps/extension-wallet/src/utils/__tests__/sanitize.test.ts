@@ -6,6 +6,7 @@ import {
   stripControlCharacters,
   sanitizeString,
   sanitizeUrl,
+  sanitizeIconUrl,
   sanitizeOrigin,
   sanitizeContractId,
   sanitizeMethodName,
@@ -40,6 +41,31 @@ describe('sanitizeText', () => {
   it('preserves clean names with UTF-8 characters and standard punctuation', () => {
     const clean = 'Soroban DEX (v2.0) — Échange décentralisé & sécurisé!';
     expect(sanitizeText(clean)).toBe('Soroban DEX (v2.0) — Échange décentralisé & sécurisé!');
+  });
+
+  it.each([
+    ['a closing tag with a space', 'Safe<script>alert(1)</script > App', 'Safe App'],
+    ['a closing tag with attributes', 'Safe<script>alert(1)</script foo="bar"> App', 'Safe App'],
+    ['mixed case tags', 'Safe<ScRiPt>alert(1)</sCrIpT> App', 'Safe App'],
+    ['a script that is never closed', 'Safe<script>alert(1)', 'Safe'],
+    ['a style that is never closed', 'Safe<style>*{display:none}', 'Safe'],
+    ['a tag that is never closed', 'Safe<img src=x', 'Safe'],
+  ])('strips %s', (_label, dirty, expected) => {
+    expect(sanitizeText(dirty)).toBe(expected);
+  });
+
+  it.each([
+    '<scr<script>x</script>ipt>alert(1)</script>',
+    '<<script>script>alert(1)<</script>/script>',
+    '<scr<b>ipt>alert(1)',
+  ])('leaves no tag behind when payloads are nested: %s', (dirty) => {
+    expect(sanitizeText(dirty)).not.toContain('<');
+  });
+
+  it('strips payloads that only form once another is removed', () => {
+    expect(sanitizeText('javajavascript:script:alert(1)')).not.toMatch(/javascript:/i);
+    expect(sanitizeText('java<b>script:alert(1)')).not.toMatch(/javascript:/i);
+    expect(sanitizeText('o<b>nclick=alert(1)')).not.toMatch(/onclick/i);
   });
 
   it('handles null, undefined, and non-string inputs safely', () => {
@@ -156,6 +182,30 @@ describe('sanitize utilities', () => {
     });
   });
 
+  describe('sanitizeIconUrl', () => {
+    it('allows base64 images', () => {
+      expect(sanitizeIconUrl('data:image/png;base64,iVBORw0KGgo=')).toBe(
+        'data:image/png;base64,iVBORw0KGgo='
+      );
+      expect(sanitizeIconUrl(' data:image/svg+xml;base64,PHN2Zy8+ ')).toBe(
+        'data:image/svg+xml;base64,PHN2Zy8+'
+      );
+    });
+
+    it.each([
+      'https://dapp.example/icon.png',
+      '/icon.png',
+      'javascript:alert(1)',
+      'data:text/html;base64,PHNjcmlwdD4=',
+      'data:image/svg+xml,<svg onload=alert(1)>',
+      'data:image/png;base64,abc" onerror="alert(1)',
+      '',
+      null,
+    ])('rejects %s', (url) => {
+      expect(sanitizeIconUrl(url)).toBe('');
+    });
+  });
+
   describe('sanitizeOrigin', () => {
     it('extracts origin from valid URL', () => {
       expect(sanitizeOrigin('https://app.stellar.org/swap')).toBe('https://app.stellar.org');
@@ -193,8 +243,8 @@ describe('sanitize utilities', () => {
       expect(sanitizeMethodName('execute-plan')).toBe('execute-plan');
     });
 
-    it('escapes and cleans malicious method names', () => {
-      expect(sanitizeMethodName('<img src=x onerror=alert(1)>')).toContain('&lt;img');
+    it('strips markup from malicious method names', () => {
+      expect(sanitizeMethodName('<img src=x onerror=alert(1)>execute')).toBe('execute');
       expect(sanitizeMethodName(null)).toBe('unknown_method');
     });
   });
@@ -205,7 +255,7 @@ describe('sanitize utilities', () => {
       const result = sanitizePermissions(scopes);
       expect(result).toHaveLength(3);
       expect(result[0]).toBe('read_profile');
-      expect(result[1]).toContain('&lt;script&gt;');
+      expect(result[1]).toBe('');
       expect(result[2]).toBe('sign_tx');
     });
 
@@ -226,11 +276,11 @@ describe('sanitize utilities', () => {
       };
 
       const meta = sanitizeDappMetadata(raw);
-      expect(meta.name).toContain('&lt;script&gt;Evil&lt;&#x2F;script&gt; App');
+      expect(meta.name).toBe('App');
       expect(meta.origin).toBe('https://evil.dapp.io');
       expect(meta.url).toBe(''); // rejected javascript:
       expect(meta.iconUrl).toBe('https://evil.dapp.io/icon.png');
-      expect(meta.description).toContain('&lt;img src=x onerror=alert(1)&gt;');
+      expect(meta.description).toBe('DApp with');
     });
 
     it('returns default fallback when metadata is null or malformed', () => {

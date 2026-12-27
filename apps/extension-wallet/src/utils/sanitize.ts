@@ -49,6 +49,49 @@ export function sanitizeString(value: unknown, maxLength = 256): string {
   return sanitizeText(truncated);
 }
 
+const CONTENT_TAG_REGEX = /^<(script|style|iframe)\b/i;
+
+const CONTENT_TAG_CLOSERS: Record<string, RegExp> = {
+  script: /<\/script\b/gi,
+  style: /<\/style\b/gi,
+  iframe: /<\/iframe\b/gi,
+};
+
+/**
+ * Drops every tag, along with the contents of script, style and iframe elements.
+ * An unclosed tag drops the rest of the string, so the result never contains `<`.
+ */
+function stripMarkup(text: string): string {
+  let output = '';
+  let position = 0;
+
+  for (;;) {
+    const open = text.indexOf('<', position);
+    if (open === -1) {
+      return output + text.slice(position);
+    }
+    output += text.slice(position, open);
+
+    let tagStart = open;
+    const contentTag = CONTENT_TAG_REGEX.exec(text.slice(open, open + 8))?.[1].toLowerCase();
+    if (contentTag) {
+      const closer = CONTENT_TAG_CLOSERS[contentTag];
+      closer.lastIndex = open;
+      const match = closer.exec(text);
+      if (!match) {
+        return output;
+      }
+      tagStart = match.index;
+    }
+
+    const close = text.indexOf('>', tagStart);
+    if (close === -1) {
+      return output;
+    }
+    position = close + 1;
+  }
+}
+
 /**
  * Strips or neutralizes dangerous HTML tags, inline scripts, event handlers,
  * and executable pseudo-protocols from arbitrary text for plain-text React rendering.
@@ -61,27 +104,20 @@ export function sanitizeText(input: unknown): string {
     return '';
   }
 
-  let text = typeof input === 'string' ? input : String(input);
+  let text = (typeof input === 'string' ? input : String(input)).replace(/\0/g, '');
 
-  // Remove null bytes
-  text = text.replace(/\0/g, '');
-
-  // Strip script/iframe/style/object/embed tags and their contents
-  text = text.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
-  text = text.replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '');
-  text = text.replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '');
-
-  // Strip inline event handlers: e.g. onerror=..., onload=..., onclick=...
-  text = text.replace(/(\bon\w+\s*=\s*(['"]).*?\2)/gi, '');
-  text = text.replace(/(\bon\w+\s*=\s*[^\s>]+)/gi, '');
-
-  // Neutralize javascript: pseudo-protocols
-  text = text.replace(/javascript\s*:/gi, '');
-  text = text.replace(/vbscript\s*:/gi, '');
-  text = text.replace(/data\s*:\s*text\/html/gi, '');
-
-  // Strip any remaining raw HTML tag delimiters, converting them to plain text
-  text = text.replace(/<[^>]*>?/gm, '');
+  // Removing one match can join the text around it into a new one, so repeat until stable.
+  let previous: string;
+  do {
+    previous = text;
+    text = text
+      .replace(/\bon\w+\s*=\s*(['"]).*?\1/gi, '')
+      .replace(/\bon\w+\s*=\s*[^\s>]+/gi, '')
+      .replace(/javascript\s*:/gi, '')
+      .replace(/vbscript\s*:/gi, '')
+      .replace(/data\s*:\s*text\/html/gi, '');
+    text = stripMarkup(text);
+  } while (text !== previous);
 
   return text.trim();
 }
@@ -131,6 +167,22 @@ export function sanitizeUrl(url: unknown): string {
     }
     return '';
   }
+}
+
+const IMAGE_DATA_URL_REGEX =
+  /^data:image\/(png|jpe?g|gif|webp|avif|svg\+xml|x-icon);base64,([a-z0-9+/]+={0,2})$/i;
+
+/**
+ * Validates an untrusted icon for use as an `<img>` source.
+ * Only base64 data:image/ URLs are allowed. The extension's CSP (`img-src 'self' data:`)
+ * blocks remote images, and loading one would tell its host that the prompt was opened.
+ */
+export function sanitizeIconUrl(url: unknown): string {
+  if (typeof url !== 'string') {
+    return '';
+  }
+  const match = IMAGE_DATA_URL_REGEX.exec(url.trim());
+  return match ? `data:image/${match[1].toLowerCase()};base64,${match[2]}` : '';
 }
 
 /**
