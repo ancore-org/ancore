@@ -245,18 +245,11 @@ export class RelayService implements RelayServiceContract {
           const { policy, amount, assetCode } = request.transferPolicy;
           const account = this.resolvePolicyAccount(request);
           const todayTotal = this.getRecordedDailyTotal(account);
-          const stepUpConfirmed = this.verifyStepUpToken(
-            request.transferPolicy.stepUpToken,
-            account,
-            amount,
-            assetCode
-          );
           const policyCheck = validateTransferPolicyConstraints({
             amount,
             todayTotal,
             policy,
             assetCode,
-            stepUpConfirmed,
           });
           if (!policyCheck.valid || policyCheck.requiresStepUp) {
             const requiresStepUp = policyCheck.requiresStepUp === true;
@@ -545,10 +538,7 @@ export class RelayService implements RelayServiceContract {
       .digest('base64url');
     const providedBuf = Buffer.from(providedSignature, 'utf8');
     const expectedBuf = Buffer.from(expectedSignature, 'utf8');
-    if (
-      providedBuf.length !== expectedBuf.length ||
-      !timingSafeEqual(providedBuf, expectedBuf)
-    ) {
+    if (providedBuf.length !== expectedBuf.length || !timingSafeEqual(providedBuf, expectedBuf)) {
       return false;
     }
     try {
@@ -559,9 +549,7 @@ export class RelayService implements RelayServiceContract {
         return false;
       }
       return (
-        payload.account === account &&
-        payload.amount === amount &&
-        payload.assetCode === assetCode
+        payload.account === account && payload.amount === amount && payload.assetCode === assetCode
       );
     } catch {
       return false;

@@ -13,11 +13,13 @@ vi.mock('@ancore/ui-kit', () => ({
   AddressDisplay: ({ address }: any) => <span>{address}</span>,
 }));
 
+const LAST_ACTIVITY = new Date('2026-01-01');
+
 const MOCK_ACCOUNT: AccountData = {
   address: 'GABC...XYZ',
   balance: 500.5,
   status: 'active',
-  lastActivity: new Date('2026-01-01'),
+  lastActivity: LAST_ACTIVITY,
 };
 
 describe('AccountSummary', () => {
@@ -30,7 +32,7 @@ describe('AccountSummary', () => {
     expect(screen.getByText('GABC...XYZ')).toBeInTheDocument();
     expect(screen.getByText('500.5 XLM')).toBeInTheDocument();
     expect(screen.getByText('active')).toBeInTheDocument();
-    expect(screen.getByText(MOCK_ACCOUNT.lastActivity.toLocaleDateString())).toBeInTheDocument();
+    expect(screen.getByText(LAST_ACTIVITY.toLocaleDateString())).toBeInTheDocument();
   });
 
   it('renders sub-cent balances without rounding them to zero', () => {

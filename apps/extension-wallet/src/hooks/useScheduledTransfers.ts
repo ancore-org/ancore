@@ -103,7 +103,7 @@ export function useScheduledTransfers(options: UseScheduledTransfersOptions = {}
   const runTransferAction = useCallback(
     async (
       id: string,
-      action: () => Promise<void>,
+      action: () => Promise<unknown>,
       fallbackMessage: string
     ): Promise<ScheduledTransferActionResult> => {
       setActionError(null);
