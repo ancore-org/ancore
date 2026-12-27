@@ -221,15 +221,9 @@ registerAllExternalHandlers();
  *   2. requestId must be a non-empty string (correlation, not trusted).
  *   3. origin must be a non-empty string.
  *   4. method must be a non-empty string that resolves to a registered handler.
-<<<<<<< HEAD
- *   5. sender.origin (browser-provided) is required and must match the claimed
- *      origin — prevents a compromised content script from escalating to a
- *      different origin's permissions.
-=======
  *   5. sender.origin (browser-provided) must be present and match the claimed
  *      origin — prevents a compromised content script from escalating to a
  *      different origin's permissions. Missing sender.origin is rejected.
->>>>>>> origin/main
  *   6. Every privileged handler independently validates the allowlist.
  *      This file does NOT bypass that check.
  *
@@ -284,14 +278,8 @@ chrome.runtime.onMessage.addListener(
     }
 
     // ── 5. Sender-origin check (browser-provided; cannot be forged by the page).
-<<<<<<< HEAD
-    //       sender.origin is REQUIRED and MUST match the claimed origin, or we
-    //       reject (fail closed) — a missing or mismatched origin means
-    //       something is wrong.
-=======
     //       sender.origin MUST be present and match the claimed origin or we
     //       reject — a missing or mismatched sender origin means something is wrong.
->>>>>>> origin/main
     if (!sender.origin || sender.origin !== origin) {
       log.warn('EXTERNAL_API_REQUEST rejected: sender.origin missing or mismatch', {
         senderOrigin: sender.origin,

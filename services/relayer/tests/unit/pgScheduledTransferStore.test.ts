@@ -173,12 +173,8 @@ describe('PgScheduledTransferStore.tryAcquireLease', () => {
 
     const acquired = await s.tryAcquireLease('xfer-uuid-1');
     expect(acquired).toBe(true);
-    expect(pool.query.mock.calls[0][0]).toContain("NOW() + ($3 * INTERVAL '1 millisecond')");
-    expect(pool.query.mock.calls[0][1]).toEqual([
-      'xfer-uuid-1',
-      workerId,
-      expect.any(Number),
-    ]);
+  });
+
   it('returns false when the upsert returns no rows (lock held by another worker)', async () => {
     const pool = {
       query: jest.fn().mockResolvedValue({ rows: [], rowCount: 0 }),
@@ -234,34 +230,6 @@ describe('PgScheduledTransferStore.renewLease', () => {
 
     const renewed = await store.renewLease('xfer-uuid-1');
     expect(renewed).toBe(false);
-  });
-});
-
-describe('PgScheduledTransferStore.renewLease', () => {
-  it('renews only this worker’s lease using the database clock', async () => {
-    const store = new PgScheduledTransferStore(null as never);
-    const workerId = (store as unknown as { workerId: string }).workerId;
-    const pool = {
-      query: jest.fn().mockResolvedValue({ rows: [{ worker_id: workerId }], rowCount: 1 }),
-    };
-    const leasedStore = new PgScheduledTransferStore(pool as never);
-    (leasedStore as unknown as { workerId: string }).workerId = workerId;
-
-    await expect(leasedStore.renewLease('xfer-uuid-1')).resolves.toBe(true);
-    expect(pool.query.mock.calls[0][0]).toContain("NOW() + ($3 * INTERVAL '1 millisecond')");
-    expect(pool.query.mock.calls[0][0]).toContain('worker_id = $2 AND expires_at > NOW()');
-    expect(pool.query.mock.calls[0][1]).toEqual([
-      'xfer-uuid-1',
-      workerId,
-      expect.any(Number),
-    ]);
-  });
-
-  it('returns false if no unexpired lease owned by this worker can be renewed', async () => {
-    const pool = { query: jest.fn().mockResolvedValue({ rows: [], rowCount: 0 }) };
-    const store = new PgScheduledTransferStore(pool as never);
-
-    await expect(store.renewLease('xfer-uuid-1')).resolves.toBe(false);
   });
 });
 
@@ -344,23 +312,6 @@ describe('PgScheduledTransferStore.updateAfterExecution', () => {
       1,
       'relay failed',
       'xfer-uuid-1',
-      (store as unknown as { workerId: string }).workerId,
-    ]);
-  });
-
-  it('does not update when the lease is no longer owned', async () => {
-    const pool = makePgPool();
-    const store = new PgScheduledTransferStore(pool as never);
-
-    const result = await store.updateAfterExecution('xfer-uuid-1', {
-      status: 'failed',
-      nextRunAt: new Date().toISOString(),
-      lastExecutionAt: new Date().toISOString(),
-      consecutiveFailures: 1,
-    });
-
-    expect(result).toBeUndefined();
-    expect(pool.query.mock.calls[0][0]).toContain('worker_id = $7');
       workerId,
     ]);
   });

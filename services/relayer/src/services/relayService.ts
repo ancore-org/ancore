@@ -266,18 +266,7 @@ export class RelayService implements RelayServiceContract {
                 ? 'This transfer requires additional confirmation.'
                 : 'Transfer denied by transfer policy.',
             };
-<<<<<<< HEAD
-            span.setStatus({ code: SpanStatusCode.ERROR, message: error.message });
-            span.setAttribute('error.code', error.code);
-            span.setAttribute('policy.requires_step_up', requiresStepUp);
-            return {
-              valid: false,
-              requiresStepUp,
-              error,
-            };
-=======
             return failValidation(error, policyCheck.requiresStepUp);
->>>>>>> origin/main
           }
         }
 

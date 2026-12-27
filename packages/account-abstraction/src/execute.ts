@@ -49,45 +49,6 @@ export function buildExecuteSigningPayload({
   ]);
 }
 
-/**
- * Domain tag prepended to the canonical execute signing payload.
- * Must match `EXECUTE_DOMAIN_TAG` in `contracts/account/src/lib.rs`.
- */
-export const EXECUTE_DOMAIN_TAG = 'account-abstraction:execute';
-
-/**
- * Build the canonical execute signing payload.
- *
- * Layout (all XDR-encoded, concatenated):
- *   XDR(accountContractAddress) || XDR(domainTag) || XDR(to) || XDR(function) || XDR(args) || XDR(nonce)
- *
- * Binding the account contract address prevents a signature produced for one
- * account from being replayed on another account sharing the same session key.
- */
-export function buildExecuteSigningPayload(
-  accountContractAddress: string,
-  to: string,
-  functionName: string,
-  args: xdr.ScVal[],
-  nonce: number | bigint
-): Buffer {
-  const addressScVal = nativeToScVal(accountContractAddress, { type: 'address' });
-  const domainScVal = nativeToScVal(EXECUTE_DOMAIN_TAG, { type: 'string' });
-  const toScVal = nativeToScVal(to, { type: 'address' });
-  const functionScVal = nativeToScVal(functionName, { type: 'string' });
-  const argsScVal = xdr.ScVal.scvVec(args);
-  const nonceScVal = nativeToScVal(BigInt(nonce), { type: 'u64' });
-
-  return Buffer.concat([
-    addressScVal.toXDR(),
-    domainScVal.toXDR(),
-    toScVal.toXDR(),
-    functionScVal.toXDR(),
-    argsScVal.toXDR(),
-    nonceScVal.toXDR(),
-  ]);
-}
-
 /** Options for executing contract calls */
 export interface ExecuteOptions {
   server: {

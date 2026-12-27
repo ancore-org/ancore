@@ -3,7 +3,6 @@ import type { RelayExecuteRequest, RelayExecuteResponse, RelayServiceContract } 
 import { nextRetryAfter } from '../queue/backoff';
 import { ScheduledTransferStore } from './ScheduledTransferStore';
 import {
-  SCHEDULED_TRANSFER_LEASE_TTL_MS,
   LEASE_RENEWAL_INTERVAL_MS,
   LEASE_TTL_MS,
   type PgScheduledTransferStore,
@@ -19,12 +18,10 @@ import type {
 } from './types';
 
 const MAX_CONSECUTIVE_FAILURES = 5;
-const RELAY_TIMEOUT_MS = SCHEDULED_TRANSFER_LEASE_TTL_MS - 10_000;
-const LEASE_RENEW_INTERVAL_MS = Math.floor(SCHEDULED_TRANSFER_LEASE_TTL_MS / 3);
 
 class ScheduledRelayTimeoutError extends Error {
-  constructor(readonly releaseLeaseAfter: Promise<void>) {
-    super(`Scheduled relay timed out after ${RELAY_TIMEOUT_MS}ms`);
+  constructor(timeoutMs: number, readonly releaseLeaseAfter: Promise<void>) {
+    super(`Scheduled transfer relay timed out after ${timeoutMs}ms`);
     this.name = 'ScheduledRelayTimeoutError';
   }
 }
@@ -218,9 +215,6 @@ export class ScheduledTransferService {
       parameters: transfer.relayPayload.parameters,
       signature: transfer.relayPayload.signature,
       nonce,
-<<<<<<< HEAD
-      transferPolicy: transfer.transferPolicy,
-=======
       transferPolicy: transfer.transferPolicy
         ? {
             policy: transfer.transferPolicy.policy,
@@ -230,7 +224,6 @@ export class ScheduledTransferService {
             stepUpConfirmed: transfer.transferPolicy.stepUpConfirmed,
           }
         : undefined,
->>>>>>> origin/main
     };
 
     const response = await this.executeRelayWithLeaseRenewal(
@@ -240,39 +233,8 @@ export class ScheduledTransferService {
     );
     const executedAt = now.toISOString();
 
-<<<<<<< HEAD
-    const policyDenied =
-      response.error?.code === 'POLICY_DENIED' ||
-      response.error?.code === 'STEP_UP_REQUIRED' ||
-      Boolean((response as { requiresStepUp?: boolean }).requiresStepUp);
-
-    if (policyDenied) {
-      const log: ScheduledTransferExecutionLog = {
-        id: randomUUID(),
-        scheduledTransferId: transfer.id,
-        executedAt,
-        outcome: 'denied',
-        transactionId: response.transactionId,
-        error: response.error?.message ?? 'Policy denied',
-      };
-
-      await this.store.appendExecution(log);
-      await this.store.updateAfterExecution(transfer.id, {
-        status: 'paused',
-        nextRunAt: transfer.nextRunAt,
-        lastExecutionAt: executedAt,
-        consecutiveFailures: transfer.consecutiveFailures,
-        failureReason: response.error?.message ?? 'Policy denied',
-      });
-      return;
-    }
-
-    const log: ScheduledTransferExecutionLog = {
-      id: randomUUID(),
-=======
     const finalLog: ScheduledTransferExecutionLog = {
       id: pendingExecutionId ?? randomUUID(),
->>>>>>> origin/main
       scheduledTransferId: transfer.id,
       executedAt,
       outcome: response.success ? 'success' : 'failed',
@@ -416,7 +378,7 @@ export class ScheduledTransferService {
         });
     };
 
-    const renewalTimer = setInterval(renewLease, LEASE_RENEW_INTERVAL_MS);
+    const renewalTimer = setInterval(renewLease, this.leaseRenewalIntervalMs);
     const relayExecution = this.relayService.executeRelay(request, options);
     const relaySettled = relayExecution.then(
       () => undefined,
@@ -428,13 +390,14 @@ export class ScheduledTransferService {
         () =>
           reject(
             new ScheduledRelayTimeoutError(
+              this.relayTimeoutMs,
               relaySettled.then(async () => {
                 clearInterval(renewalTimer);
                 if (renewalInFlight) await renewalInFlight;
               })
             )
           ),
-        RELAY_TIMEOUT_MS
+        this.relayTimeoutMs
       );
     });
 
@@ -453,53 +416,6 @@ export class ScheduledTransferService {
       if (!deferCleanup) {
         clearInterval(renewalTimer);
         if (renewalInFlight) await renewalInFlight;
-    relayRequest: RelayExecuteRequest,
-    options?: { signedNonce: number }
-  ): Promise<RelayExecuteResponse> {
-    let renewalTimer: ReturnType<typeof setInterval> | undefined;
-    if ('renewProcessing' in this.store && typeof this.store.renewProcessing === 'function') {
-      const storeWithRenewal = this.store;
-      renewalTimer = setInterval(() => {
-        void Promise.resolve(storeWithRenewal.renewProcessing(transferId))
-          .then((renewed) => {
-            if (!renewed) {
-              rootLogger.warn(
-                { scheduledTransferId: transferId, outcome: 'error' },
-                'scheduled transfer lease renewal returned false'
-              );
-            }
-          })
-          .catch((err: unknown) => {
-            rootLogger.error(
-              {
-                scheduledTransferId: transferId,
-                outcome: 'error',
-                error: err instanceof Error ? err.message : String(err),
-              },
-              'scheduled transfer lease renewal threw'
-            );
-          });
-      }, this.leaseRenewalIntervalMs);
-    }
-
-    let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
-    const timeoutPromise = new Promise<never>((_resolve, reject) => {
-      timeoutTimer = setTimeout(() => {
-        reject(new Error(`Scheduled transfer relay timed out after ${this.relayTimeoutMs}ms`));
-      }, this.relayTimeoutMs);
-    });
-
-    try {
-      return await Promise.race([
-        this.relayService.executeRelay(relayRequest, options),
-        timeoutPromise,
-      ]);
-    } finally {
-      if (timeoutTimer !== undefined) {
-        clearTimeout(timeoutTimer);
-      }
-      if (renewalTimer !== undefined) {
-        clearInterval(renewalTimer);
       }
     }
   }

@@ -68,16 +68,9 @@ function resolveDefaultEndpoint(): string {
 /**
  * Creates a client for the ai-agent service. `fetcher` is injectable for
  * tests; `endpoint` defaults to VITE_AI_AGENT_URL or localhost:3001.
-<<<<<<< HEAD
- *
- * No API key is ever held or sent by the client: requests are authenticated
- * by the backend (per-user auth or a backend-held secret), so no secret is
- * inlined into the extension bundle.
-=======
  * Requests intentionally carry no API key: the extension must call a
  * backend proxy that holds the service secret, because Vite inlines every
  * VITE_* variable into the bundle.
->>>>>>> origin/main
  */
 export function createAiAgentClient({
   endpoint = resolveDefaultEndpoint(),
