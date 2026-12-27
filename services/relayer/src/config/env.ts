@@ -128,7 +128,7 @@ export const relayerEnvSchema = z
     /** Network preset; selects the default RPC URL and passphrase for all paths. */
     STELLAR_NETWORK: z.preprocess(
       emptyToUndefined,
-      z.enum(['testnet', 'mainnet', 'futurenet', 'local']).default(DEFAULT_STELLAR_NETWORK)
+      z.enum(['testnet', 'mainnet', 'futurenet', 'local']).default('testnet')
     ),
     /** Overrides the passphrase derived from `STELLAR_NETWORK`. Must match the preset. */
     STELLAR_NETWORK_PASSPHRASE: z.preprocess(
@@ -238,30 +238,6 @@ export const relayerEnvSchema = z
 
 export type RelayerEnv = z.infer<typeof relayerEnvSchema>;
 
-/** Resolved Stellar network configuration shared by all relayer paths. */
-export interface StellarNetworkConfig {
-  network: StellarNetworkName;
-  rpcUrl: string;
-  networkPassphrase: string;
-}
-
-/**
- * Derives the effective network configuration from a validated env object.
- * `RPC_URL` and `NETWORK_PASSPHRASE` fall back to the `STELLAR_NETWORK` preset
- * when unset, so session-key checks and submission always agree.
- */
-export function resolveStellarNetworkConfig(
-  env: Pick<RelayerEnv, 'STELLAR_NETWORK' | 'RPC_URL' | 'NETWORK_PASSPHRASE' | 'STELLAR_NETWORK_PASSPHRASE'>
-): StellarNetworkConfig {
-  const preset = STELLAR_NETWORK_PRESETS[env.STELLAR_NETWORK];
-  return {
-    network: env.STELLAR_NETWORK,
-    rpcUrl: env.RPC_URL ?? preset.rpcUrl,
-    networkPassphrase:
-      env.NETWORK_PASSPHRASE ?? env.STELLAR_NETWORK_PASSPHRASE ?? preset.networkPassphrase,
-  };
-}
-
 // ── Parsing ──────────────────────────────────────────────────────────────────
 
 /** Thrown when one or more environment variables fail validation. */
@@ -304,13 +280,7 @@ export function parseEnv(source: NodeJS.ProcessEnv = process.env): RelayerEnv {
     throw new EnvValidationError(formatIssues(result.error));
   }
 
-  const data = result.data;
-  const preset = STELLAR_NETWORK_PRESETS[data.STELLAR_NETWORK];
-  return {
-    ...data,
-    RPC_URL: data.RPC_URL ?? preset.rpcUrl,
-    NETWORK_PASSPHRASE: data.NETWORK_PASSPHRASE ?? preset.networkPassphrase,
-  };
+  return result.data;
 }
 
 let cachedEnv: RelayerEnv | null = null;

@@ -54,7 +54,7 @@ describe('MobileAppRoot signing key errors', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Unlock' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Signing key unavailable: No account found in vault'
+      'Unable to load the wallet signing key. Lock and unlock your wallet again.'
     );
   });
 

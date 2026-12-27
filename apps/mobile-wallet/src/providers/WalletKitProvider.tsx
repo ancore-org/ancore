@@ -113,6 +113,7 @@ export const WalletKitProvider: React.FC<WalletKitProviderProps> = ({
   );
   const [pendingSignXdrQueue, setPendingSignXdrQueue] = useState<SignXdrRequest[]>([]);
   const pendingSignXdr = pendingSignXdrQueue[0] ?? null;
+  const [pendingSignMessage, setPendingSignMessage] = useState<SignMessageRequest | null>(null);
   const [signXdrStatus, setSignXdrStatus] = useState<'pending' | 'success'>('pending');
   const [parsedAuthEntry, setParsedAuthEntry] = useState<ParsedAuthEntry | null>(null);
   const [devMockSessions, setDevMockSessions] = useState<Record<string, SessionTypes.Struct>>({});
