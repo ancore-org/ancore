@@ -43,17 +43,17 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Metrics
-metrics = "0.24"
-metrics-exporter-prometheus = { version = "0.18", default-features = false, features = ["http-listener"] }
+metrics = "0.25"
+metrics-exporter-prometheus = { version = "0.19", default-features = false, features = ["http-listener"] }
 
 # Environment
 dotenvy = "0.15"
 stellar-xdr = "30.0.0"
 reqwest = { version = "0.13.3", features = ["json"] }
-stellar-strkey = "0.0.10"
+stellar-strkey = "1.0.1"
 
 # In-memory account response cache (issue #1551)
-lru = "0.12"
+lru = "0.19"
 
 [dev-dependencies]
 sqlx = { version = "0.9", features = ["runtime-tokio", "postgres", "chrono", "uuid", "json", "macros"] }
